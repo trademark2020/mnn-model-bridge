@@ -35,6 +35,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
+import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -53,7 +54,9 @@ class MainActivity : ComponentActivity() {
             MnnModelBridgeTheme {
                 MnnModelBridgeApp(
                     onOpenDeveloperOptions = ::openDeveloperOptions,
-                    onStartPairingService = ::startPairingService
+                    onStartPairingService = ::startPairingService,
+                    onStopPairingService = ::stopPairingService,
+                    onOpenNotificationSettings = ::openNotificationSettings
                 )
             }
         }
@@ -70,9 +73,28 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun openNotificationSettings() {
+        val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+            .putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val launched = runCatching { startActivity(intent) }.isSuccess
+        if (!launched) {
+            openDeveloperOptions()
+        }
+    }
+
     private fun startPairingService() {
-        val intent = Intent(this, WirelessPairingService::class.java)
+        val intent = Intent(this, WirelessPairingService::class.java).apply {
+            action = WirelessPairingService.ACTION_START
+        }
         ContextCompat.startForegroundService(this, intent)
+    }
+
+    private fun stopPairingService() {
+        val intent = Intent(this, WirelessPairingService::class.java).apply {
+            action = WirelessPairingService.ACTION_STOP
+        }
+        startService(intent)
     }
 }
 
@@ -81,6 +103,8 @@ class MainActivity : ComponentActivity() {
 private fun MnnModelBridgeApp(
     onOpenDeveloperOptions: () -> Unit,
     onStartPairingService: () -> Unit,
+    onStopPairingService: () -> Unit,
+    onOpenNotificationSettings: () -> Unit,
     vm: MainViewModel = viewModel()
 ) {
     val state by vm.uiState.collectAsStateWithLifecycle()
@@ -100,6 +124,10 @@ private fun MnnModelBridgeApp(
     ) { granted ->
         if (granted) {
             onStartPairingService()
+            vm.showMessage("Pairing notification active. Pull down the shade while in Wireless Debugging.")
+        } else {
+            vm.showMessage("Enable notifications for MNN Model Bridge to enter your pairing code.")
+            onOpenNotificationSettings()
         }
     }
 
@@ -184,16 +212,24 @@ private fun MnnModelBridgeApp(
                     state = state,
                     onOpenDeveloperOptions = onOpenDeveloperOptions,
                     onStartPairingNotification = {
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                        val runtimeDenied = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
                             ContextCompat.checkSelfPermission(
                                 context,
                                 Manifest.permission.POST_NOTIFICATIONS
                             ) != PackageManager.PERMISSION_GRANTED
-                        ) {
+                        if (runtimeDenied) {
                             notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                        } else if (!NotificationManagerCompat.from(context).areNotificationsEnabled()) {
+                            vm.showMessage("Notifications are disabled. Enable them for MNN Model Bridge.")
+                            onOpenNotificationSettings()
                         } else {
                             onStartPairingService()
+                            vm.showMessage("Pairing notification active. Pull down the shade while in Wireless Debugging.")
                         }
+                    },
+                    onStopPairingNotification = {
+                        onStopPairingService()
+                        vm.showMessage("Pairing notification stopped.")
                     },
                     onAutoConnect = vm::autoConnect,
                     onManualHostChange = vm::updateManualHost,

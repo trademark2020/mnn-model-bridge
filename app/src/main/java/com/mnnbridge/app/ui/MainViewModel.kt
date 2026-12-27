@@ -61,7 +61,8 @@ data class BridgeUiState(
     val lastInstallResult: InstallResult? = null,
     val isTransferring: Boolean = false,
     val manualHost: String = "127.0.0.1",
-    val manualConnectPort: String = ""
+    val manualConnectPort: String = "",
+    val isPairingServiceRunning: Boolean = false
 )
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
@@ -113,7 +114,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 _uiState.update { it.copy(keyFingerprint = fp) }
             }
         }
+        viewModelScope.launch {
+            com.mnnbridge.app.service.WirelessPairingService.isRunning.collect { running ->
+                _uiState.update { it.copy(isPairingServiceRunning = running) }
+            }
+        }
         coordinator.discoveryController.start()
+    }
+
+    fun showMessage(message: String) {
+        emitSnackbar(message)
     }
 
     override fun onCleared() {
@@ -476,8 +486,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun restartMdnsScan() {
-        coordinator.discoveryController.stop()
-        coordinator.discoveryController.start()
+        coordinator.discoveryController.restart()
         coordinator.log(LogLevel.INFO, "Restarted mDNS scan for Wireless Debugging services.")
     }
 

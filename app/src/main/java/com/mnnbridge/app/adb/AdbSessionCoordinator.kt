@@ -150,17 +150,83 @@ class AdbSessionCoordinator(context: Context) {
             }
         }
 
+    suspend fun pairWithFallback(
+        preferredHost: String?,
+        port: Int,
+        pairingCode: String
+    ): Result<Unit> {
+        val localIp = ModernAdbMdns.findLocalIpv4Address()
+        val trimmedPreferred = preferredHost?.trim()?.takeIf { it.isNotEmpty() }
+        val isLocalPreferred = trimmedPreferred == null ||
+            trimmedPreferred == "127.0.0.1" ||
+            trimmedPreferred == "::1" ||
+            trimmedPreferred == localIp
+
+        val candidates = buildList {
+            if (isLocalPreferred) {
+                add("127.0.0.1")
+                if (trimmedPreferred != null && trimmedPreferred != "127.0.0.1" && trimmedPreferred != "::1") {
+                    add(trimmedPreferred)
+                }
+                if (localIp != null && localIp !in this) {
+                    add(localIp)
+                }
+            } else {
+                add(trimmedPreferred!!)
+            }
+        }
+
+        var lastResult: Result<Unit> = Result.failure(IllegalStateException("No pairing host candidates"))
+        for ((index, candidateHost) in candidates.withIndex()) {
+            val result = pair(candidateHost, port, pairingCode)
+            if (result.isSuccess) return result
+            lastResult = result
+            val err = result.exceptionOrNull()
+            val retryable = err is java.io.IOException
+            if (!retryable || index == candidates.lastIndex) {
+                return result
+            }
+            log(LogLevel.WARN, "Retrying pairing on fallback host ${candidates[index + 1]}:$port…")
+        }
+        return lastResult
+    }
+
     suspend fun autoConnect(context: Context = appContext, timeoutMs: Long = 8_000L): Result<Unit> =
         opMutex.withLock {
             withContext(Dispatchers.IO) {
                 _connectionState.value = AdbConnectionState.Connecting("mDNS auto-detect")
                 log(LogLevel.INFO, "Scanning local network (mDNS) for Wireless Debugging…")
 
-                val mdnsResult = runCatching {
-                    if (connectionManager.isConnected) {
-                        connectionManager.safeDisconnect()
+                if (connectionManager.isConnected) {
+                    connectionManager.safeDisconnect()
+                }
+
+                // 1) Try ModernAdbMdns first (API 34+ ServiceInfoCallback / serialized legacy queue)
+                discoveryController.restart()
+                val discovered = discoveryController.awaitConnectEndpoint(timeoutMs.coerceAtMost(5_000L))
+                if (discovered != null) {
+                    val (discHost, discPort) = discovered
+                    val hostCandidates = listOf("127.0.0.1", discHost).distinct()
+                    for (candidate in hostCandidates) {
+                        val direct = runCatching {
+                            val ok = connectionManager.connect(candidate, discPort)
+                            if (!ok) error("Connection declined on $candidate:$discPort.")
+                        }
+                        if (direct.isSuccess) {
+                            prefs.edit()
+                                .putString(KEY_LAST_HOST, candidate)
+                                .putInt(KEY_LAST_PORT, discPort)
+                                .apply()
+                            _connectionState.value = AdbConnectionState.Connected(candidate, discPort)
+                            log(LogLevel.SUCCESS, "Auto-connected to Wireless ADB ($candidate:$discPort).")
+                            return@withContext Result.success(Unit)
+                        }
                     }
-                    val ok = connectionManager.autoConnect(context.applicationContext, timeoutMs)
+                }
+
+                // 2) Fallback: libadb-android built-in mDNS autoConnect
+                val mdnsResult = runCatching {
+                    val ok = connectionManager.autoConnect(context.applicationContext, 4_000L)
                     if (!ok) error("Auto-connect did not establish a session.")
                 }
 
@@ -176,7 +242,7 @@ class AdbSessionCoordinator(context: Context) {
                     return@withContext Result.success(Unit)
                 }
 
-                // Fallback: try previously discovered or saved port directly
+                // 3) Final fallback: try previously saved port directly
                 val ports = discoveryController.ports.value
                 val fallbackHost = ports.connectHost ?: savedHost
                 val fallbackPort = ports.connectPort ?: savedConnectPort

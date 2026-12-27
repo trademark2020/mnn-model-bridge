@@ -64,6 +64,7 @@ fun WirelessAdbScreen(
     state: BridgeUiState,
     onOpenDeveloperOptions: () -> Unit,
     onStartPairingNotification: () -> Unit,
+    onStopPairingNotification: () -> Unit,
     onAutoConnect: () -> Unit,
     onManualHostChange: (String) -> Unit,
     onManualConnectPortChange: (String) -> Unit,
@@ -105,19 +106,45 @@ fun WirelessAdbScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
 
+                    if (state.isPairingServiceRunning) {
+                        Surface(
+                            color = BridgeStatusColors.Success.copy(alpha = 0.14f),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = "Notification active — pull down the shade while inside Wireless Debugging.",
+                                style = MaterialTheme.typography.bodySmall,
+                                fontWeight = FontWeight.Medium,
+                                color = BridgeStatusColors.Success,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+                            )
+                        }
+                    }
+
                     StepRow(
                         number = "1",
                         title = "Start Pairing Notification",
-                        desc = "Listens for the Wireless Debugging pairing dialog in the background.",
+                        desc = "Keeps an inline Enter Code action ready in your notification shade.",
                         action = {
-                            Button(
-                                onClick = onStartPairingNotification,
-                                shape = RoundedCornerShape(10.dp),
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
-                            ) {
-                                Icon(Icons.Rounded.NotificationsActive, null, Modifier.size(16.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text("Start")
+                            if (state.isPairingServiceRunning) {
+                                OutlinedButton(
+                                    onClick = onStopPairingNotification,
+                                    shape = RoundedCornerShape(10.dp),
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                                ) {
+                                    Text("Stop")
+                                }
+                            } else {
+                                Button(
+                                    onClick = onStartPairingNotification,
+                                    shape = RoundedCornerShape(10.dp),
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                                ) {
+                                    Icon(Icons.Rounded.NotificationsActive, null, Modifier.size(16.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Start")
+                                }
                             }
                         }
                     )
@@ -125,7 +152,7 @@ fun WirelessAdbScreen(
                     StepRow(
                         number = "2",
                         title = "Open Developer Options",
-                        desc = "Enable Wireless debugging, then tap Pair device with pairing code and enter the 6 digits in the notification.",
+                        desc = "Enable Wireless debugging, tap Pair device with pairing code, then pull down the shade and tap Enter Code.",
                         action = {
                             OutlinedButton(
                                 onClick = onOpenDeveloperOptions,
@@ -138,6 +165,19 @@ fun WirelessAdbScreen(
                             }
                         }
                     )
+
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = "Tip: Don't tap the notification body (keep Settings open). Enter just the 6-digit code if the port is detected, or type PORT CODE (e.g. 37845 482913). You can also use Android Split-Screen.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(10.dp)
+                        )
+                    }
 
                     StepRow(
                         number = "3",
