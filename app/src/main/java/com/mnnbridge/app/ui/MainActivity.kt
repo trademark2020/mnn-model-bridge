@@ -34,6 +34,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.mnnbridge.app.shizuku.PrivilegeBackend
 import com.mnnbridge.app.shizuku.ShizukuSessionCoordinator
 import com.mnnbridge.app.ui.screens.AddModelScreen
 import com.mnnbridge.app.ui.screens.ModelHubScreen
@@ -51,8 +52,9 @@ class MainActivity : ComponentActivity() {
             MnnModelBridgeTheme {
                 MnnModelBridgeApp(
                     vm = mainViewModel,
-                    onOpenShizuku = ::openShizukuApp,
-                    onDownloadShizuku = ::openShizukuDownload
+                    onOpenManager = ::openPrivilegeManagerApp,
+                    onDownloadShevery = { openUrl(ShizukuSessionCoordinator.SHEVERY_DOWNLOAD_URL) },
+                    onDownloadShizuku = { openUrl(ShizukuSessionCoordinator.SHIZUKU_DOWNLOAD_URL) }
                 )
             }
         }
@@ -63,18 +65,19 @@ class MainActivity : ComponentActivity() {
         mainViewModel.refreshShizukuStatus()
     }
 
-    private fun openShizukuApp() {
-        val launchIntent = packageManager.getLaunchIntentForPackage(ShizukuSessionCoordinator.SHIZUKU_PACKAGE)
+    private fun openPrivilegeManagerApp() {
+        val pkg = mainViewModel.getInstalledManagerPackage()
+        val launchIntent = pkg?.let { packageManager.getLaunchIntentForPackage(it) }
         if (launchIntent != null) {
             launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             runCatching { startActivity(launchIntent) }
         } else {
-            openShizukuDownload()
+            openUrl(ShizukuSessionCoordinator.SHEVERY_DOWNLOAD_URL)
         }
     }
 
-    private fun openShizukuDownload() {
-        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(ShizukuSessionCoordinator.SHIZUKU_DOWNLOAD_URL))
+    private fun openUrl(url: String) {
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         runCatching { startActivity(intent) }
     }
@@ -84,7 +87,8 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun MnnModelBridgeApp(
     vm: MainViewModel,
-    onOpenShizuku: () -> Unit,
+    onOpenManager: () -> Unit,
+    onDownloadShevery: () -> Unit,
     onDownloadShizuku: () -> Unit
 ) {
     val state by vm.uiState.collectAsStateWithLifecycle()
@@ -102,6 +106,12 @@ private fun MnnModelBridgeApp(
         vm.snackbarMessages.collect { msg ->
             snackbarHostState.showSnackbar(msg)
         }
+    }
+
+    val serviceTabLabel = when (state.privilegeBackend) {
+        PrivilegeBackend.SHEVERY -> "Shevery"
+        PrivilegeBackend.SHIZUKU -> "Shizuku"
+        PrivilegeBackend.GENERIC -> "Service"
     }
 
     Scaffold(
@@ -136,7 +146,7 @@ private fun MnnModelBridgeApp(
                     selected = state.selectedTab == BridgeTab.SHIZUKU,
                     onClick = { vm.selectTab(BridgeTab.SHIZUKU) },
                     icon = { Icon(Icons.Rounded.Security, contentDescription = null) },
-                    label = { Text(BridgeTab.SHIZUKU.label) }
+                    label = { Text(serviceTabLabel) }
                 )
             }
         },
@@ -161,7 +171,8 @@ private fun MnnModelBridgeApp(
                     onInstall = vm::installSelectedModel,
                     onCancelTransfer = vm::cancelTransfer,
                     onGrantShizuku = vm::requestShizukuPermission,
-                    onOpenShizuku = onOpenShizuku,
+                    onOpenShizuku = onOpenManager,
+                    onGetShevery = onDownloadShevery,
                     onGetShizuku = onDownloadShizuku,
                     onRecheckShizuku = vm::refreshShizukuStatus,
                     onLaunchMnnChat = vm::restartAndLaunchMnnChat,
@@ -180,7 +191,8 @@ private fun MnnModelBridgeApp(
                 BridgeTab.SHIZUKU -> ShizukuScreen(
                     state = state,
                     onGrantPermission = vm::requestShizukuPermission,
-                    onOpenShizuku = onOpenShizuku,
+                    onOpenShizuku = onOpenManager,
+                    onDownloadShevery = onDownloadShevery,
                     onDownloadShizuku = onDownloadShizuku,
                     onRecheck = vm::refreshShizukuStatus,
                     onReconnect = vm::reconnectShizuku,

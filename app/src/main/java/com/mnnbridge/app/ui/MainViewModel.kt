@@ -20,6 +20,7 @@ import com.mnnbridge.app.shizuku.InstallResult
 import com.mnnbridge.app.shizuku.LogEntry
 import com.mnnbridge.app.shizuku.LogLevel
 import com.mnnbridge.app.shizuku.MnnHubRepository
+import com.mnnbridge.app.shizuku.PrivilegeBackend
 import com.mnnbridge.app.shizuku.ShizukuConnectionState
 import com.mnnbridge.app.shizuku.TransferProgress
 import kotlinx.coroutines.Dispatchers
@@ -38,11 +39,12 @@ import java.nio.charset.StandardCharsets
 enum class BridgeTab(val label: String) {
     ADD_MODEL("Add Model"),
     MODEL_HUB("Model Hub"),
-    SHIZUKU("Shizuku")
+    SHIZUKU("Service")
 }
 
 data class BridgeUiState(
     val selectedTab: BridgeTab = BridgeTab.ADD_MODEL,
+    val privilegeBackend: PrivilegeBackend = PrivilegeBackend.GENERIC,
     val shizukuState: ShizukuConnectionState = ShizukuConnectionState.NotRunning,
     val logs: List<LogEntry> = emptyList(),
     val deviceInfo: DeviceInfo = DeviceInfo(),
@@ -76,6 +78,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     init {
         viewModelScope.launch {
+            coordinator.backend.collect { backend ->
+                _uiState.update { it.copy(privilegeBackend = backend) }
+            }
+        }
+        viewModelScope.launch {
             coordinator.state.collect { state ->
                 _uiState.update {
                     if (state is ShizukuConnectionState.Connected) {
@@ -103,6 +110,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             refreshHub()
         }
     }
+
+    fun getInstalledManagerPackage(): String? = coordinator.getInstalledManagerPackage()
 
     fun refreshShizukuStatus() {
         coordinator.refreshStatus()
@@ -264,7 +273,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
         if (state.shizukuState !is ShizukuConnectionState.Connected) {
-            emitSnackbar("Connect Shizuku first.")
+            emitSnackbar("Connect ${state.privilegeBackend.displayName} first.")
             _uiState.update { it.copy(selectedTab = BridgeTab.SHIZUKU) }
             return
         }

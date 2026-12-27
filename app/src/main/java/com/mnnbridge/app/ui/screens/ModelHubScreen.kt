@@ -128,18 +128,19 @@ fun ModelHubScreen(
                             tint = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.size(30.dp)
                         )
+                        val backendName = state.privilegeBackend.displayName
                         Text(
-                            text = "Connect Shizuku to inspect models",
+                            text = "Connect $backendName to inspect models",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.SemiBold
                         )
                         Text(
-                            text = "MNN Chat loads local models from /data/local/tmp/mnn_models/. Once Shizuku is connected, you can verify permissions, inspect config.json, or delete installed models here.",
+                            text = "MNN Chat loads local models from /data/local/tmp/mnn_models/. Once $backendName is connected, you can verify permissions, inspect config.json, or delete installed models here.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         Button(onClick = onOpenShizukuTab, shape = RoundedCornerShape(10.dp)) {
-                            Text("Set up Shizuku")
+                            Text("Set up $backendName")
                         }
                     }
                 }

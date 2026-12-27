@@ -60,12 +60,15 @@ fun ShizukuScreen(
     state: BridgeUiState,
     onGrantPermission: () -> Unit,
     onOpenShizuku: () -> Unit,
+    onDownloadShevery: () -> Unit,
     onDownloadShizuku: () -> Unit,
     onRecheck: () -> Unit,
     onReconnect: () -> Unit,
     onClearLogs: () -> Unit
 ) {
     var logsExpanded by remember { mutableStateOf(true) }
+    val backendName = state.privilegeBackend.displayName
+    val hasInstalledManager = state.privilegeBackend.packageName != null
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -82,34 +85,34 @@ fun ShizukuScreen(
                     }
                     Triple(
                         BridgeStatusColors.Success,
-                        "Connected via Shizuku",
-                        "Running as $mode • Shizuku API v${conn.shizukuVersion}"
+                        "Connected via $backendName",
+                        "Running as $mode • API v${conn.shizukuVersion}"
                     )
                 }
                 ShizukuConnectionState.Binding -> Triple(
                     BridgeStatusColors.Warning,
-                    "Connecting to Shizuku…",
+                    "Connecting to $backendName…",
                     "Starting privileged shell service."
                 )
                 ShizukuConnectionState.PermissionRequired -> Triple(
                     BridgeStatusColors.Warning,
                     "Permission Required",
-                    "Shizuku is running! Tap Grant Shizuku Access to authorize MNN Model Bridge."
+                    "$backendName is running! Tap Grant $backendName Access to authorize MNN Model Bridge."
                 )
                 ShizukuConnectionState.PermissionDeniedPermanently -> Triple(
                     BridgeStatusColors.Error,
                     "Access Denied",
-                    "Open Shizuku → Authorized applications and toggle MNN Model Bridge on."
+                    "Open $backendName → Authorized applications and toggle MNN Model Bridge on."
                 )
                 ShizukuConnectionState.NotInstalled -> Triple(
                     BridgeStatusColors.Neutral,
-                    "Shizuku Not Installed",
-                    "Install Shizuku first so MNN Model Bridge can copy models into /data/local/tmp/mnn_models/ without a PC."
+                    "Shevery / Shizuku Not Detected",
+                    "Install Shevery or Shizuku so MNN Model Bridge can copy models into /data/local/tmp/mnn_models/ without a PC. Using Shevery Stealth Edition? Start it first, then tap Recheck."
                 )
                 ShizukuConnectionState.NotRunning -> Triple(
                     BridgeStatusColors.Neutral,
-                    "Shizuku Not Running",
-                    "Open Shizuku and start the service (via Wireless debugging or root), then come back here."
+                    "$backendName Not Running",
+                    "Open $backendName and start the service (via Wireless debugging or root), then come back here."
                 )
                 is ShizukuConnectionState.Error -> Triple(
                     BridgeStatusColors.Error,
@@ -163,26 +166,31 @@ fun ShizukuScreen(
                                     Spacer(Modifier.width(6.dp))
                                     Text("Reconnect Service")
                                 }
-                                OutlinedButton(onClick = onOpenShizuku, shape = RoundedCornerShape(10.dp)) {
-                                    Icon(Icons.AutoMirrored.Rounded.OpenInNew, null, Modifier.size(16.dp))
-                                    Spacer(Modifier.width(6.dp))
-                                    Text("Open Shizuku")
+                                if (hasInstalledManager) {
+                                    OutlinedButton(onClick = onOpenShizuku, shape = RoundedCornerShape(10.dp)) {
+                                        Icon(Icons.AutoMirrored.Rounded.OpenInNew, null, Modifier.size(16.dp))
+                                        Spacer(Modifier.width(6.dp))
+                                        Text("Open $backendName")
+                                    }
                                 }
                             }
                             ShizukuConnectionState.PermissionRequired -> {
                                 Button(onClick = onGrantPermission, shape = RoundedCornerShape(10.dp)) {
                                     Icon(Icons.Rounded.Security, null, Modifier.size(16.dp))
                                     Spacer(Modifier.width(6.dp))
-                                    Text("Grant Shizuku Access")
+                                    Text("Grant $backendName Access")
                                 }
                                 OutlinedButton(onClick = onRecheck, shape = RoundedCornerShape(10.dp)) {
                                     Text("Recheck")
                                 }
                             }
                             ShizukuConnectionState.NotInstalled -> {
-                                Button(onClick = onDownloadShizuku, shape = RoundedCornerShape(10.dp)) {
+                                Button(onClick = onDownloadShevery, shape = RoundedCornerShape(10.dp)) {
                                     Icon(Icons.Rounded.Download, null, Modifier.size(16.dp))
                                     Spacer(Modifier.width(6.dp))
+                                    Text("Get Shevery")
+                                }
+                                OutlinedButton(onClick = onDownloadShizuku, shape = RoundedCornerShape(10.dp)) {
                                     Text("Get Shizuku")
                                 }
                                 OutlinedButton(onClick = onRecheck, shape = RoundedCornerShape(10.dp)) {
@@ -194,7 +202,7 @@ fun ShizukuScreen(
                                 Button(onClick = onOpenShizuku, shape = RoundedCornerShape(10.dp)) {
                                     Icon(Icons.AutoMirrored.Rounded.OpenInNew, null, Modifier.size(16.dp))
                                     Spacer(Modifier.width(6.dp))
-                                    Text("Open Shizuku")
+                                    Text("Open $backendName")
                                 }
                                 OutlinedButton(onClick = onRecheck, shape = RoundedCornerShape(10.dp)) {
                                     Text("Recheck")
@@ -209,8 +217,10 @@ fun ShizukuScreen(
                                 Button(onClick = onReconnect, shape = RoundedCornerShape(10.dp)) {
                                     Text("Retry")
                                 }
-                                OutlinedButton(onClick = onOpenShizuku, shape = RoundedCornerShape(10.dp)) {
-                                    Text("Open Shizuku")
+                                if (hasInstalledManager) {
+                                    OutlinedButton(onClick = onOpenShizuku, shape = RoundedCornerShape(10.dp)) {
+                                        Text("Open $backendName")
+                                    }
                                 }
                             }
                         }
@@ -235,13 +245,13 @@ fun ShizukuScreen(
                     )
                     ShizukuStepRow(
                         number = "1",
-                        title = "Start Shizuku",
-                        desc = "Open Shizuku and start it via Wireless debugging (or root/Sui). You only need to do this once per reboot."
+                        title = "Start $backendName",
+                        desc = "Open Shevery (or Stealth Edition), Shizuku, or Sui and start it via Wireless debugging or root. You only need to do this once per reboot."
                     )
                     ShizukuStepRow(
                         number = "2",
                         title = "Grant Permission",
-                        desc = "Return here and tap Grant Shizuku Access. MNN Model Bridge connects to Shizuku's shell service automatically."
+                        desc = "Return here and tap Grant $backendName Access. MNN Model Bridge connects to the privileged shell service automatically."
                     )
                     ShizukuStepRow(
                         number = "3",

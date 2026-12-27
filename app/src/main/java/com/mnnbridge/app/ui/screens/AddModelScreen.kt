@@ -93,11 +93,14 @@ fun AddModelScreen(
     onCancelTransfer: () -> Unit,
     onGrantShizuku: () -> Unit,
     onOpenShizuku: () -> Unit,
+    onGetShevery: () -> Unit,
     onGetShizuku: () -> Unit,
     onRecheckShizuku: () -> Unit,
     onLaunchMnnChat: () -> Unit,
     onViewHub: () -> Unit
 ) {
+    val backendName = state.privilegeBackend.displayName
+
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
@@ -108,6 +111,7 @@ fun AddModelScreen(
                 state = state,
                 onGrantShizuku = onGrantShizuku,
                 onOpenShizuku = onOpenShizuku,
+                onGetShevery = onGetShevery,
                 onGetShizuku = onGetShizuku,
                 onRecheckShizuku = onRecheckShizuku
             )
@@ -180,7 +184,7 @@ fun AddModelScreen(
                             text = if (isConnected) {
                                 "Add to MNN Chat Model Hub"
                             } else {
-                                "Connect Shizuku to Install"
+                                "Connect $backendName to Install"
                             },
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.SemiBold
@@ -202,18 +206,21 @@ fun AddModelScreen(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ShizukuStatusBanner(
     state: BridgeUiState,
     onGrantShizuku: () -> Unit,
     onOpenShizuku: () -> Unit,
+    onGetShevery: () -> Unit,
     onGetShizuku: () -> Unit,
     onRecheckShizuku: () -> Unit
 ) {
+    val backendName = state.privilegeBackend.displayName
     val (dotColor, title, subtitle) = when (val conn = state.shizukuState) {
         is ShizukuConnectionState.Connected -> Triple(
             BridgeStatusColors.Success,
-            "Shizuku Connected",
+            "$backendName Connected",
             buildString {
                 val privilege = when (conn.uid) {
                     0 -> "Root (uid 0)"
@@ -230,32 +237,32 @@ private fun ShizukuStatusBanner(
         )
         ShizukuConnectionState.Binding -> Triple(
             BridgeStatusColors.Warning,
-            "Starting Shizuku shell service…",
+            "Starting $backendName shell service…",
             "Connecting to privileged process"
         )
         ShizukuConnectionState.PermissionRequired -> Triple(
             BridgeStatusColors.Warning,
-            "Shizuku Permission Needed",
+            "$backendName Permission Needed",
             "Tap below to authorize MNN Model Bridge"
         )
         ShizukuConnectionState.PermissionDeniedPermanently -> Triple(
             BridgeStatusColors.Error,
-            "Shizuku Access Denied",
-            "Open Shizuku → Authorized apps and enable MNN Model Bridge"
+            "$backendName Access Denied",
+            "Open $backendName → Authorized apps and enable MNN Model Bridge"
         )
         ShizukuConnectionState.NotInstalled -> Triple(
             BridgeStatusColors.Neutral,
-            "Shizuku Not Installed",
-            "Install Shizuku to copy models into MNN Chat's hub without a PC"
+            "Shevery / Shizuku Not Detected",
+            "Install Shevery or Shizuku (or start Stealth Edition, then tap Recheck)"
         )
         ShizukuConnectionState.NotRunning -> Triple(
             BridgeStatusColors.Neutral,
-            "Shizuku Not Running",
-            "Open Shizuku and start it using Wireless debugging"
+            "$backendName Not Running",
+            "Open $backendName and start it using Wireless debugging"
         )
         is ShizukuConnectionState.Error -> Triple(
             BridgeStatusColors.Error,
-            "Shizuku Error",
+            "$backendName Error",
             conn.message
         )
     }
@@ -321,7 +328,7 @@ private fun ShizukuStatusBanner(
                     ) {
                         Icon(Icons.Rounded.Security, null, Modifier.size(16.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("Grant Shizuku Access")
+                        Text("Grant $backendName Access")
                     }
                 }
                 ShizukuConnectionState.NotRunning,
@@ -333,7 +340,7 @@ private fun ShizukuStatusBanner(
                             shape = RoundedCornerShape(10.dp),
                             contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
                         ) {
-                            Text("Open Shizuku")
+                            Text("Open $backendName")
                         }
                         OutlinedButton(
                             onClick = onRecheckShizuku,
@@ -346,8 +353,18 @@ private fun ShizukuStatusBanner(
                 }
                 ShizukuConnectionState.NotInstalled -> {
                     Spacer(Modifier.height(12.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
                         Button(
+                            onClick = onGetShevery,
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
+                        ) {
+                            Text("Get Shevery")
+                        }
+                        OutlinedButton(
                             onClick = onGetShizuku,
                             shape = RoundedCornerShape(10.dp),
                             contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
