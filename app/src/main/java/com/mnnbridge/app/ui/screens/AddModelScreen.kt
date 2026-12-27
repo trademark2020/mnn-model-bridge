@@ -75,6 +75,7 @@ import com.mnnbridge.app.shizuku.ShizukuConnectionState
 import com.mnnbridge.app.shizuku.TransferMode
 import com.mnnbridge.app.shizuku.TransferProgress
 import com.mnnbridge.app.ui.BridgeUiState
+import com.mnnbridge.app.ui.components.PrivilegeStatusBanner
 import com.mnnbridge.app.ui.theme.BridgeStatusColors
 import kotlin.math.roundToInt
 
@@ -107,13 +108,13 @@ fun AddModelScreen(
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         item {
-            ShizukuStatusBanner(
+            PrivilegeStatusBanner(
                 state = state,
-                onGrantShizuku = onGrantShizuku,
-                onOpenShizuku = onOpenShizuku,
+                onGrantPermission = onGrantShizuku,
+                onOpenManager = onOpenShizuku,
                 onGetShevery = onGetShevery,
                 onGetShizuku = onGetShizuku,
-                onRecheckShizuku = onRecheckShizuku
+                onRecheck = onRecheckShizuku
             )
         }
 
@@ -203,197 +204,6 @@ fun AddModelScreen(
         }
 
         item { Spacer(Modifier.height(12.dp)) }
-    }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun ShizukuStatusBanner(
-    state: BridgeUiState,
-    onGrantShizuku: () -> Unit,
-    onOpenShizuku: () -> Unit,
-    onGetShevery: () -> Unit,
-    onGetShizuku: () -> Unit,
-    onRecheckShizuku: () -> Unit
-) {
-    val backendName = state.privilegeBackend.displayName
-    val (dotColor, title, subtitle) = when (val conn = state.shizukuState) {
-        is ShizukuConnectionState.Connected -> Triple(
-            BridgeStatusColors.Success,
-            "$backendName Connected",
-            buildString {
-                val privilege = when (conn.uid) {
-                    0 -> "Root (uid 0)"
-                    2000 -> "Shell (uid 2000)"
-                    else -> "uid ${conn.uid}"
-                }
-                append(privilege)
-                if (state.deviceInfo.freeBytesTmp >= 0L) {
-                    append(" • ")
-                    append(MnnHubRepository.formatBytes(state.deviceInfo.freeBytesTmp))
-                    append(" free")
-                }
-            }
-        )
-        ShizukuConnectionState.Binding -> Triple(
-            BridgeStatusColors.Warning,
-            "Starting $backendName shell service…",
-            "Connecting to privileged process"
-        )
-        ShizukuConnectionState.PermissionRequired -> Triple(
-            BridgeStatusColors.Warning,
-            "$backendName Permission Needed",
-            "Tap below to authorize MNN Model Bridge"
-        )
-        ShizukuConnectionState.PermissionDeniedPermanently -> Triple(
-            BridgeStatusColors.Error,
-            "$backendName Access Denied",
-            "Open $backendName → Authorized apps and enable MNN Model Bridge"
-        )
-        ShizukuConnectionState.NotInstalled -> Triple(
-            BridgeStatusColors.Neutral,
-            "Shevery / Shizuku Not Detected",
-            "Install Shevery or Shizuku (or start Stealth Edition, then tap Recheck)"
-        )
-        ShizukuConnectionState.NotRunning -> Triple(
-            BridgeStatusColors.Neutral,
-            "$backendName Not Running",
-            "Open $backendName and start it using Wireless debugging"
-        )
-        is ShizukuConnectionState.Error -> Triple(
-            BridgeStatusColors.Error,
-            "$backendName Error",
-            conn.message
-        )
-    }
-
-    ElevatedCard(
-        shape = RoundedCornerShape(18.dp),
-        colors = CardDefaults.elevatedCardColors(
-            containerColor = MaterialTheme.colorScheme.surface
-        ),
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Column(modifier = Modifier.padding(16.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                if (state.shizukuState is ShizukuConnectionState.Binding) {
-                    CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(16.dp))
-                } else {
-                    Box(
-                        modifier = Modifier
-                            .size(11.dp)
-                            .clip(CircleShape)
-                            .background(dotColor)
-                    )
-                }
-                Spacer(Modifier.width(10.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = title,
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    Text(
-                        text = subtitle,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                if (state.shizukuState is ShizukuConnectionState.Connected &&
-                    state.deviceInfo.installedMnnChatPackage != null
-                ) {
-                    Surface(
-                        color = MaterialTheme.colorScheme.secondaryContainer,
-                        shape = RoundedCornerShape(8.dp)
-                    ) {
-                        Text(
-                            text = "MNN Chat Ready",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSecondaryContainer,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                        )
-                    }
-                }
-            }
-
-            when (state.shizukuState) {
-                ShizukuConnectionState.PermissionRequired -> {
-                    Spacer(Modifier.height(12.dp))
-                    Button(
-                        onClick = onGrantShizuku,
-                        shape = RoundedCornerShape(10.dp),
-                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
-                    ) {
-                        Icon(Icons.Rounded.Security, null, Modifier.size(16.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Grant $backendName Access")
-                    }
-                }
-                ShizukuConnectionState.NotRunning,
-                ShizukuConnectionState.PermissionDeniedPermanently -> {
-                    Spacer(Modifier.height(12.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(
-                            onClick = onOpenShizuku,
-                            shape = RoundedCornerShape(10.dp),
-                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
-                        ) {
-                            Text("Open $backendName")
-                        }
-                        OutlinedButton(
-                            onClick = onRecheckShizuku,
-                            shape = RoundedCornerShape(10.dp),
-                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
-                        ) {
-                            Text("Recheck")
-                        }
-                    }
-                }
-                ShizukuConnectionState.NotInstalled -> {
-                    Spacer(Modifier.height(12.dp))
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Button(
-                            onClick = onGetShevery,
-                            shape = RoundedCornerShape(10.dp),
-                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
-                        ) {
-                            Text("Get Shevery")
-                        }
-                        OutlinedButton(
-                            onClick = onGetShizuku,
-                            shape = RoundedCornerShape(10.dp),
-                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
-                        ) {
-                            Text("Get Shizuku")
-                        }
-                        OutlinedButton(
-                            onClick = onRecheckShizuku,
-                            shape = RoundedCornerShape(10.dp),
-                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
-                        ) {
-                            Text("Recheck")
-                        }
-                    }
-                }
-                is ShizukuConnectionState.Error -> {
-                    Spacer(Modifier.height(12.dp))
-                    OutlinedButton(
-                        onClick = onRecheckShizuku,
-                        shape = RoundedCornerShape(10.dp),
-                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
-                    ) {
-                        Text("Retry")
-                    }
-                }
-                ShizukuConnectionState.Binding,
-                is ShizukuConnectionState.Connected -> Unit
-            }
-        }
     }
 }
 

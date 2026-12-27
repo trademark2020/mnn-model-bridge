@@ -64,13 +64,26 @@ class MnnShellUserService : IMnnShellService.Stub {
         destPath: String,
         pfd: ParcelFileDescriptor,
         callback: ITransferCallback?
+    ): String? = writeFromFdInternal(destPath, pfd, append = false, callback = callback)
+
+    override fun appendFromFd(
+        destPath: String,
+        pfd: ParcelFileDescriptor,
+        callback: ITransferCallback?
+    ): String? = writeFromFdInternal(destPath, pfd, append = true, callback = callback)
+
+    private fun writeFromFdInternal(
+        destPath: String,
+        pfd: ParcelFileDescriptor,
+        append: Boolean,
+        callback: ITransferCallback?
     ): String? {
         return try {
             val destFile = File(destPath)
             destFile.parentFile?.mkdirs()
 
             ParcelFileDescriptor.AutoCloseInputStream(pfd).use { input ->
-                FileOutputStream(destFile).use { output ->
+                FileOutputStream(destFile, append).use { output ->
                     streamWithProgress(input, output, callback)
                 }
             }

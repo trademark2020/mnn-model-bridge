@@ -7,6 +7,10 @@ import androidx.documentfile.provider.DocumentFile
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.mnnbridge.app.MnnBridgeApp
+import com.mnnbridge.app.download.RemoteRepoClient
+import com.mnnbridge.app.download.RemoteRepoInspection
+import com.mnnbridge.app.download.RepoInputParser
+import com.mnnbridge.app.download.RepoSearchResult
 import com.mnnbridge.app.model.MnnConfigOverride
 import com.mnnbridge.app.model.MnnModelValidator
 import com.mnnbridge.app.model.ModelFileEntry
@@ -23,6 +27,7 @@ import com.mnnbridge.app.shizuku.MnnHubRepository
 import com.mnnbridge.app.shizuku.PrivilegeBackend
 import com.mnnbridge.app.shizuku.ShizukuConnectionState
 import com.mnnbridge.app.shizuku.TransferProgress
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -37,7 +42,8 @@ import kotlinx.coroutines.withContext
 import java.nio.charset.StandardCharsets
 
 enum class BridgeTab(val label: String) {
-    ADD_MODEL("Add Model"),
+    ADD_MODEL("Local"),
+    DOWNLOAD("Download"),
     MODEL_HUB("Model Hub"),
     SHIZUKU("Service")
 }
@@ -60,13 +66,32 @@ data class BridgeUiState(
     val useMmapOverride: Boolean? = null,
     val transferProgress: TransferProgress? = null,
     val lastInstallResult: InstallResult? = null,
-    val isTransferring: Boolean = false
+    val isTransferring: Boolean = false,
+    val repoInput: String = "",
+    val repoRevisionInput: String = "",
+    val preferHfMirror: Boolean = false,
+    val repoAuthToken: String = "",
+    val isInspectingRepo: Boolean = false,
+    val isSearchingRepos: Boolean = false,
+    val repoSearchResults: List<RepoSearchResult> = emptyList(),
+    val repoError: String? = null,
+    val remoteRepoInspection: RemoteRepoInspection? = null,
+    val downloadTargetDirName: String = "",
+    val downloadOverwrite: Boolean = true,
+    val downloadBackendOverride: String? = null,
+    val downloadPrecisionOverride: String? = null,
+    val downloadThreadNumOverride: Int? = null,
+    val downloadUseMmapOverride: Boolean? = null,
+    val isDownloading: Boolean = false,
+    val downloadProgress: TransferProgress? = null,
+    val lastDownloadResult: InstallResult? = null
 )
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val coordinator = (application as MnnBridgeApp).sessionCoordinator
     private val repository = coordinator.hubRepository
+    private val repoClient = RemoteRepoClient()
 
     private val _uiState = MutableStateFlow(BridgeUiState())
     val uiState: StateFlow<BridgeUiState> = _uiState.asStateFlow()
@@ -75,6 +100,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val snackbarMessages: SharedFlow<String> = _snackbarMessages.asSharedFlow()
 
     private var installJob: Job? = null
+    private var downloadJob: Job? = null
+    private var inspectRepoJob: Job? = null
 
     init {
         viewModelScope.launch {
@@ -277,7 +304,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _uiState.update { it.copy(selectedTab = BridgeTab.SHIZUKU) }
             return
         }
-        if (state.isTransferring) return
+        if (state.isTransferring || state.isDownloading) {
+            emitSnackbar("Wait for the active transfer/download to finish first.")
+            return
+        }
 
         val override = MnnConfigOverride(
             backendType = state.backendOverride,
@@ -345,6 +375,269 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update { it.copy(isTransferring = false, transferProgress = null) }
         coordinator.log(LogLevel.WARN, "Model transfer canceled.")
         emitSnackbar("Transfer canceled.")
+    }
+
+    fun updateRepoInput(value: String) {
+        _uiState.update { it.copy(repoInput = value, repoError = null) }
+    }
+
+    fun updateRepoRevisionInput(value: String) {
+        _uiState.update { it.copy(repoRevisionInput = value) }
+    }
+
+    fun setPreferHfMirror(prefer: Boolean) {
+        _uiState.update { it.copy(preferHfMirror = prefer) }
+    }
+
+    fun updateRepoAuthToken(value: String) {
+        _uiState.update { it.copy(repoAuthToken = value) }
+    }
+
+    fun submitRepoInput() {
+        val state = _uiState.value
+        val spec = RepoInputParser.parse(
+            rawInput = state.repoInput,
+            revisionOverride = state.repoRevisionInput,
+            preferHfMirror = state.preferHfMirror
+        )
+        if (spec != null) {
+            inspectRemoteRepo(spec = spec, selectedSubfolder = null)
+        } else {
+            searchRemoteRepos(state.repoInput)
+        }
+    }
+
+    fun selectRepoFromSuggestion(repoId: String) {
+        val state = _uiState.value
+        _uiState.update { it.copy(repoInput = repoId, repoError = null) }
+        val spec = RepoInputParser.parse(
+            rawInput = repoId,
+            revisionOverride = state.repoRevisionInput,
+            preferHfMirror = state.preferHfMirror
+        )
+        if (spec != null) {
+            inspectRemoteRepo(spec = spec, selectedSubfolder = null)
+        }
+    }
+
+    fun selectRemoteSubfolder(subfolder: String) {
+        val current = _uiState.value.remoteRepoInspection ?: return
+        inspectRemoteRepo(spec = current.spec, selectedSubfolder = subfolder)
+    }
+
+    private fun searchRemoteRepos(query: String) {
+        val state = _uiState.value
+        inspectRepoJob?.cancel()
+        inspectRepoJob = viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    isSearchingRepos = true,
+                    isInspectingRepo = false,
+                    repoError = null,
+                    lastDownloadResult = null
+                )
+            }
+            runCatching {
+                repoClient.searchModels(
+                    query = query,
+                    preferHfMirror = state.preferHfMirror,
+                    authToken = state.repoAuthToken.takeIf { it.isNotBlank() }
+                )
+            }.onSuccess { results ->
+                _uiState.update {
+                    it.copy(
+                        isSearchingRepos = false,
+                        repoSearchResults = results,
+                        repoError = if (results.isEmpty()) "No matching MNN repositories found. Try entering owner/repo directly." else null
+                    )
+                }
+            }.onFailure { err ->
+                if (err is CancellationException) return@onFailure
+                val msg = err.message ?: "Search failed."
+                _uiState.update {
+                    it.copy(
+                        isSearchingRepos = false,
+                        repoError = msg
+                    )
+                }
+                coordinator.log(LogLevel.ERROR, "Repo search failed: $msg")
+            }
+        }
+    }
+
+    private fun inspectRemoteRepo(
+        spec: com.mnnbridge.app.download.RepoSpec,
+        selectedSubfolder: String?
+    ) {
+        val authToken = _uiState.value.repoAuthToken.takeIf { it.isNotBlank() }
+        inspectRepoJob?.cancel()
+        inspectRepoJob = viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    isInspectingRepo = true,
+                    isSearchingRepos = false,
+                    repoError = null,
+                    repoSearchResults = emptyList(),
+                    lastDownloadResult = null,
+                    downloadProgress = null
+                )
+            }
+            runCatching {
+                repoClient.inspectRepo(
+                    spec = spec,
+                    selectedSubfolder = selectedSubfolder,
+                    authToken = authToken
+                )
+            }.onSuccess { inspection ->
+                _uiState.update {
+                    it.copy(
+                        isInspectingRepo = false,
+                        remoteRepoInspection = inspection,
+                        downloadTargetDirName = inspection.modelInspection.suggestedDirName,
+                        downloadBackendOverride = null,
+                        downloadPrecisionOverride = null,
+                        downloadThreadNumOverride = null,
+                        downloadUseMmapOverride = null
+                    )
+                }
+                val summary = if (inspection.modelInspection.isValid) {
+                    "Inspected ${spec.repoId} (${inspection.filesToDownload.size} files, ${MnnHubRepository.formatBytes(inspection.modelInspection.totalBytes)})"
+                } else {
+                    "Inspected ${spec.repoId} — see validation messages"
+                }
+                coordinator.log(
+                    if (inspection.modelInspection.isValid) LogLevel.INFO else LogLevel.WARN,
+                    summary
+                )
+            }.onFailure { err ->
+                if (err is CancellationException) return@onFailure
+                val msg = err.message ?: "Could not inspect ${spec.repoId}."
+                _uiState.update {
+                    it.copy(
+                        isInspectingRepo = false,
+                        repoError = msg
+                    )
+                }
+                coordinator.log(LogLevel.ERROR, "Repo inspect failed: $msg")
+            }
+        }
+    }
+
+    fun updateDownloadTargetDirName(value: String) {
+        _uiState.update { it.copy(downloadTargetDirName = value) }
+    }
+
+    fun setDownloadOverwrite(overwrite: Boolean) {
+        _uiState.update { it.copy(downloadOverwrite = overwrite) }
+    }
+
+    fun setDownloadBackendOverride(value: String?) {
+        _uiState.update { it.copy(downloadBackendOverride = value) }
+    }
+
+    fun setDownloadPrecisionOverride(value: String?) {
+        _uiState.update { it.copy(downloadPrecisionOverride = value) }
+    }
+
+    fun setDownloadThreadNumOverride(value: Int?) {
+        _uiState.update { it.copy(downloadThreadNumOverride = value) }
+    }
+
+    fun setDownloadUseMmapOverride(value: Boolean?) {
+        _uiState.update { it.copy(downloadUseMmapOverride = value) }
+    }
+
+    fun resetDownloadConfigOverrides() {
+        _uiState.update {
+            it.copy(
+                downloadBackendOverride = null,
+                downloadPrecisionOverride = null,
+                downloadThreadNumOverride = null,
+                downloadUseMmapOverride = null
+            )
+        }
+    }
+
+    fun downloadAndInstallRemoteModel() {
+        val state = _uiState.value
+        val repoInspection = state.remoteRepoInspection ?: return
+        if (!repoInspection.modelInspection.isValid || repoInspection.filesToDownload.isEmpty()) {
+            emitSnackbar("Fix validation errors before downloading this model.")
+            return
+        }
+        if (state.shizukuState !is ShizukuConnectionState.Connected) {
+            emitSnackbar("Connect ${state.privilegeBackend.displayName} first.")
+            _uiState.update { it.copy(selectedTab = BridgeTab.SHIZUKU) }
+            return
+        }
+        if (state.isDownloading || state.isTransferring) {
+            emitSnackbar("Wait for the active transfer/download to finish first.")
+            return
+        }
+
+        val override = MnnConfigOverride(
+            backendType = state.downloadBackendOverride,
+            precision = state.downloadPrecisionOverride,
+            threadNum = state.downloadThreadNumOverride,
+            useMmap = state.downloadUseMmapOverride
+        ).takeIf { it.hasChanges() }
+
+        downloadJob?.cancel()
+        downloadJob = viewModelScope.launch {
+            val totalBytes = repoInspection.filesToDownload.sumOf { it.sizeBytes.coerceAtLeast(0L) }
+            _uiState.update {
+                it.copy(
+                    isDownloading = true,
+                    lastDownloadResult = null,
+                    downloadProgress = TransferProgress(
+                        stage = "Preparing download…",
+                        totalBytes = totalBytes,
+                        fileCount = repoInspection.filesToDownload.size,
+                        mode = com.mnnbridge.app.shizuku.TransferMode.DIRECT_DOWNLOAD
+                    )
+                )
+            }
+
+            try {
+                val result = repository.downloadAndInstallModel(
+                    repoInspection = repoInspection,
+                    rawTargetDirName = state.downloadTargetDirName,
+                    overwrite = state.downloadOverwrite,
+                    configOverride = override,
+                    authToken = state.repoAuthToken.takeIf { it.isNotBlank() },
+                    onProgress = { progress ->
+                        _uiState.update { it.copy(downloadProgress = progress) }
+                    }
+                )
+                _uiState.update {
+                    it.copy(
+                        isDownloading = false,
+                        downloadProgress = null,
+                        lastDownloadResult = result
+                    )
+                }
+                coordinator.log(
+                    LogLevel.SUCCESS,
+                    "Downloaded & installed \"${result.targetDirName}\" (${result.fileCount} files, ${MnnHubRepository.formatBytes(result.totalBytes)})."
+                )
+                emitSnackbar("Added \"${result.targetDirName}\" to MNN Chat Model Hub.")
+                refreshHub()
+            } catch (_: CancellationException) {
+                _uiState.update { it.copy(isDownloading = false, downloadProgress = null) }
+                coordinator.log(LogLevel.WARN, "Model download canceled (partial files kept for resume).")
+                emitSnackbar("Download canceled.")
+            } catch (err: Throwable) {
+                val msg = err.message ?: "Model download failed."
+                _uiState.update { it.copy(isDownloading = false, downloadProgress = null) }
+                coordinator.log(LogLevel.ERROR, "Download failed: $msg")
+                emitSnackbar(msg)
+            }
+        }
+    }
+
+    fun cancelDownload() {
+        downloadJob?.cancel()
+        downloadJob = null
     }
 
     fun refreshHub() {

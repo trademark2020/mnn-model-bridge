@@ -3,6 +3,7 @@ package com.mnnbridge.app.ui
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -14,6 +15,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AddCircleOutline
+import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material.icons.rounded.Dns
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -28,6 +30,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -37,6 +40,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mnnbridge.app.shizuku.PrivilegeBackend
 import com.mnnbridge.app.shizuku.ShizukuSessionCoordinator
 import com.mnnbridge.app.ui.screens.AddModelScreen
+import com.mnnbridge.app.ui.screens.DownloadModelScreen
 import com.mnnbridge.app.ui.screens.ModelHubScreen
 import com.mnnbridge.app.ui.screens.ShizukuScreen
 import com.mnnbridge.app.ui.theme.MnnModelBridgeTheme
@@ -52,6 +56,13 @@ class MainActivity : ComponentActivity() {
             MnnModelBridgeTheme {
                 MnnModelBridgeApp(
                     vm = mainViewModel,
+                    onKeepScreenOnChanged = { keepOn ->
+                        if (keepOn) {
+                            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                        } else {
+                            window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                        }
+                    },
                     onOpenManager = ::openPrivilegeManagerApp,
                     onDownloadShevery = { openUrl(ShizukuSessionCoordinator.SHEVERY_DOWNLOAD_URL) },
                     onDownloadShizuku = { openUrl(ShizukuSessionCoordinator.SHIZUKU_DOWNLOAD_URL) }
@@ -87,12 +98,21 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun MnnModelBridgeApp(
     vm: MainViewModel,
+    onKeepScreenOnChanged: (Boolean) -> Unit,
     onOpenManager: () -> Unit,
     onDownloadShevery: () -> Unit,
     onDownloadShizuku: () -> Unit
 ) {
     val state by vm.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
+    val keepScreenOn = state.isTransferring || state.isDownloading
+
+    DisposableEffect(keepScreenOn) {
+        onKeepScreenOnChanged(keepScreenOn)
+        onDispose {
+            onKeepScreenOnChanged(false)
+        }
+    }
 
     val folderPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocumentTree()
@@ -137,6 +157,12 @@ private fun MnnModelBridgeApp(
                     label = { Text(BridgeTab.ADD_MODEL.label) }
                 )
                 NavigationBarItem(
+                    selected = state.selectedTab == BridgeTab.DOWNLOAD,
+                    onClick = { vm.selectTab(BridgeTab.DOWNLOAD) },
+                    icon = { Icon(Icons.Rounded.CloudDownload, contentDescription = null) },
+                    label = { Text(BridgeTab.DOWNLOAD.label) }
+                )
+                NavigationBarItem(
                     selected = state.selectedTab == BridgeTab.MODEL_HUB,
                     onClick = { vm.selectTab(BridgeTab.MODEL_HUB) },
                     icon = { Icon(Icons.Rounded.Dns, contentDescription = null) },
@@ -175,6 +201,33 @@ private fun MnnModelBridgeApp(
                     onGetShevery = onDownloadShevery,
                     onGetShizuku = onDownloadShizuku,
                     onRecheckShizuku = vm::refreshShizukuStatus,
+                    onLaunchMnnChat = vm::restartAndLaunchMnnChat,
+                    onViewHub = { vm.selectTab(BridgeTab.MODEL_HUB) }
+                )
+
+                BridgeTab.DOWNLOAD -> DownloadModelScreen(
+                    state = state,
+                    onRepoInputChange = vm::updateRepoInput,
+                    onRevisionChange = vm::updateRepoRevisionInput,
+                    onPreferHfMirrorChange = vm::setPreferHfMirror,
+                    onAuthTokenChange = vm::updateRepoAuthToken,
+                    onSubmitRepo = vm::submitRepoInput,
+                    onSelectRepoSuggestion = vm::selectRepoFromSuggestion,
+                    onSelectSubfolder = vm::selectRemoteSubfolder,
+                    onTargetNameChange = vm::updateDownloadTargetDirName,
+                    onOverwriteChange = vm::setDownloadOverwrite,
+                    onBackendChange = vm::setDownloadBackendOverride,
+                    onPrecisionChange = vm::setDownloadPrecisionOverride,
+                    onThreadNumChange = vm::setDownloadThreadNumOverride,
+                    onUseMmapChange = vm::setDownloadUseMmapOverride,
+                    onResetOverrides = vm::resetDownloadConfigOverrides,
+                    onDownloadAndInstall = vm::downloadAndInstallRemoteModel,
+                    onCancelDownload = vm::cancelDownload,
+                    onGrantPermission = vm::requestShizukuPermission,
+                    onOpenManager = onOpenManager,
+                    onGetShevery = onDownloadShevery,
+                    onGetShizuku = onDownloadShizuku,
+                    onRecheck = vm::refreshShizukuStatus,
                     onLaunchMnnChat = vm::restartAndLaunchMnnChat,
                     onViewHub = { vm.selectTab(BridgeTab.MODEL_HUB) }
                 )

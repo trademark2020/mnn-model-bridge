@@ -10,4 +10,5 @@ interface IMnnShellService {
     String copyLocalFile(String srcPath, String destPath, ITransferCallback callback) = 3;
     String writeFromFd(String destPath, in ParcelFileDescriptor pfd, ITransferCallback callback) = 4;
     String writeBytes(String destPath, in byte[] data) = 5;
+    String appendFromFd(String destPath, in ParcelFileDescriptor pfd, ITransferCallback callback) = 6;
 }
