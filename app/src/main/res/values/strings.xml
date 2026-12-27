@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">MNN Model Bridge</string>
+    <string name="pairing_channel_name">Wireless ADB Pairing</string>
+    <string name="pairing_channel_desc">Shows inline pairing code input for on-device Wireless Debugging.</string>
+    <string name="pairing_waiting_title">Waiting for Wireless Debugging</string>
+    <string name="pairing_waiting_text">Open Developer Options › Wireless debugging › Pair device with pairing code.</string>
+    <string name="pairing_found_title">Pairing service detected (port %1$d)</string>
+    <string name="pairing_found_text">Tap Enter Code below and type the 6-digit Wireless Debugging code.</string>
+    <string name="pairing_action_reply">Enter Code</string>
+    <string name="pairing_action_hint">6-digit pairing code</string>
+    <string name="pairing_action_stop">Stop</string>
+</resources>
