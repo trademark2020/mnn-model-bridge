@@ -21,6 +21,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ErrorOutline
@@ -28,13 +29,12 @@ import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Info
-import androidx.compose.material.icons.automirrored.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Upload
 import androidx.compose.material.icons.rounded.WarningAmber
-import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -67,13 +67,13 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.mnnbridge.app.adb.AdbConnectionState
-import com.mnnbridge.app.adb.InstallResult
-import com.mnnbridge.app.adb.MnnHubRepository
-import com.mnnbridge.app.adb.TransferMode
-import com.mnnbridge.app.adb.TransferProgress
 import com.mnnbridge.app.model.ModelInspectionResult
 import com.mnnbridge.app.model.ValidationSeverity
+import com.mnnbridge.app.shizuku.InstallResult
+import com.mnnbridge.app.shizuku.MnnHubRepository
+import com.mnnbridge.app.shizuku.ShizukuConnectionState
+import com.mnnbridge.app.shizuku.TransferMode
+import com.mnnbridge.app.shizuku.TransferProgress
 import com.mnnbridge.app.ui.BridgeUiState
 import com.mnnbridge.app.ui.theme.BridgeStatusColors
 import kotlin.math.roundToInt
@@ -91,8 +91,10 @@ fun AddModelScreen(
     onResetOverrides: () -> Unit,
     onInstall: () -> Unit,
     onCancelTransfer: () -> Unit,
-    onAutoConnect: () -> Unit,
-    onOpenWirelessSetup: () -> Unit,
+    onGrantShizuku: () -> Unit,
+    onOpenShizuku: () -> Unit,
+    onGetShizuku: () -> Unit,
+    onRecheckShizuku: () -> Unit,
     onLaunchMnnChat: () -> Unit,
     onViewHub: () -> Unit
 ) {
@@ -102,10 +104,12 @@ fun AddModelScreen(
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         item {
-            ConnectionStatusBanner(
+            ShizukuStatusBanner(
                 state = state,
-                onAutoConnect = onAutoConnect,
-                onOpenWirelessSetup = onOpenWirelessSetup
+                onGrantShizuku = onGrantShizuku,
+                onOpenShizuku = onOpenShizuku,
+                onGetShizuku = onGetShizuku,
+                onRecheckShizuku = onRecheckShizuku
             )
         }
 
@@ -161,7 +165,7 @@ fun AddModelScreen(
         state.selectedModel?.let { model ->
             if (!state.isTransferring) {
                 item {
-                    val isConnected = state.connectionState is AdbConnectionState.Connected
+                    val isConnected = state.shizukuState is ShizukuConnectionState.Connected
                     Button(
                         onClick = onInstall,
                         enabled = model.isValid && state.targetDirName.isNotBlank(),
@@ -176,7 +180,7 @@ fun AddModelScreen(
                             text = if (isConnected) {
                                 "Add to MNN Chat Model Hub"
                             } else {
-                                "Connect Wireless ADB to Install"
+                                "Connect Shizuku to Install"
                             },
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.SemiBold
@@ -199,18 +203,24 @@ fun AddModelScreen(
 }
 
 @Composable
-private fun ConnectionStatusBanner(
+private fun ShizukuStatusBanner(
     state: BridgeUiState,
-    onAutoConnect: () -> Unit,
-    onOpenWirelessSetup: () -> Unit
+    onGrantShizuku: () -> Unit,
+    onOpenShizuku: () -> Unit,
+    onGetShizuku: () -> Unit,
+    onRecheckShizuku: () -> Unit
 ) {
-    val (dotColor, title, subtitle) = when (val conn = state.connectionState) {
-        is AdbConnectionState.Connected -> Triple(
+    val (dotColor, title, subtitle) = when (val conn = state.shizukuState) {
+        is ShizukuConnectionState.Connected -> Triple(
             BridgeStatusColors.Success,
-            "Wireless ADB Connected",
+            "Shizuku Connected",
             buildString {
-                append(conn.host)
-                if (conn.port > 0) append(":${conn.port}")
+                val privilege = when (conn.uid) {
+                    0 -> "Root (uid 0)"
+                    2000 -> "Shell (uid 2000)"
+                    else -> "uid ${conn.uid}"
+                }
+                append(privilege)
                 if (state.deviceInfo.freeBytesTmp >= 0L) {
                     append(" • ")
                     append(MnnHubRepository.formatBytes(state.deviceInfo.freeBytesTmp))
@@ -218,29 +228,35 @@ private fun ConnectionStatusBanner(
                 }
             }
         )
-        is AdbConnectionState.Connecting -> Triple(
+        ShizukuConnectionState.Binding -> Triple(
             BridgeStatusColors.Warning,
-            "Connecting…",
-            conn.label
+            "Starting Shizuku shell service…",
+            "Connecting to privileged process"
         )
-        is AdbConnectionState.Pairing -> Triple(
+        ShizukuConnectionState.PermissionRequired -> Triple(
             BridgeStatusColors.Warning,
-            "Pairing with Wireless Debugging…",
-            "${conn.host}:${conn.port}"
+            "Shizuku Permission Needed",
+            "Tap below to authorize MNN Model Bridge"
         )
-        is AdbConnectionState.Error -> Triple(
+        ShizukuConnectionState.PermissionDeniedPermanently -> Triple(
             BridgeStatusColors.Error,
-            "ADB Needs Attention",
-            conn.message
+            "Shizuku Access Denied",
+            "Open Shizuku → Authorized apps and enable MNN Model Bridge"
         )
-        is AdbConnectionState.Disconnected -> Triple(
+        ShizukuConnectionState.NotInstalled -> Triple(
             BridgeStatusColors.Neutral,
-            "Wireless ADB Disconnected",
-            if (state.discoveredPorts.connectPort != null) {
-                "Detected service on port ${state.discoveredPorts.connectPort}"
-            } else {
-                "Enable Wireless debugging to add models on-device"
-            }
+            "Shizuku Not Installed",
+            "Install Shizuku to copy models into MNN Chat's hub without a PC"
+        )
+        ShizukuConnectionState.NotRunning -> Triple(
+            BridgeStatusColors.Neutral,
+            "Shizuku Not Running",
+            "Open Shizuku and start it using Wireless debugging"
+        )
+        is ShizukuConnectionState.Error -> Triple(
+            BridgeStatusColors.Error,
+            "Shizuku Error",
+            conn.message
         )
     }
 
@@ -253,12 +269,16 @@ private fun ConnectionStatusBanner(
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(
-                    modifier = Modifier
-                        .size(11.dp)
-                        .clip(CircleShape)
-                        .background(dotColor)
-                )
+                if (state.shizukuState is ShizukuConnectionState.Binding) {
+                    CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(16.dp))
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .size(11.dp)
+                            .clip(CircleShape)
+                            .background(dotColor)
+                    )
+                }
                 Spacer(Modifier.width(10.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
@@ -274,7 +294,7 @@ private fun ConnectionStatusBanner(
                         overflow = TextOverflow.Ellipsis
                     )
                 }
-                if (state.connectionState is AdbConnectionState.Connected &&
+                if (state.shizukuState is ShizukuConnectionState.Connected &&
                     state.deviceInfo.installedMnnChatPackage != null
                 ) {
                     Surface(
@@ -291,28 +311,70 @@ private fun ConnectionStatusBanner(
                 }
             }
 
-            if (state.connectionState !is AdbConnectionState.Connected) {
-                Spacer(Modifier.height(12.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            when (state.shizukuState) {
+                ShizukuConnectionState.PermissionRequired -> {
+                    Spacer(Modifier.height(12.dp))
                     Button(
-                        onClick = onAutoConnect,
-                        enabled = state.connectionState !is AdbConnectionState.Connecting &&
-                            state.connectionState !is AdbConnectionState.Pairing,
+                        onClick = onGrantShizuku,
                         shape = RoundedCornerShape(10.dp),
                         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
                     ) {
-                        Icon(Icons.Rounded.Wifi, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Icon(Icons.Rounded.Security, null, Modifier.size(16.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("Auto-Connect")
-                    }
-                    OutlinedButton(
-                        onClick = onOpenWirelessSetup,
-                        shape = RoundedCornerShape(10.dp),
-                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
-                    ) {
-                        Text("Pair Device")
+                        Text("Grant Shizuku Access")
                     }
                 }
+                ShizukuConnectionState.NotRunning,
+                ShizukuConnectionState.PermissionDeniedPermanently -> {
+                    Spacer(Modifier.height(12.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
+                            onClick = onOpenShizuku,
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
+                        ) {
+                            Text("Open Shizuku")
+                        }
+                        OutlinedButton(
+                            onClick = onRecheckShizuku,
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
+                        ) {
+                            Text("Recheck")
+                        }
+                    }
+                }
+                ShizukuConnectionState.NotInstalled -> {
+                    Spacer(Modifier.height(12.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
+                            onClick = onGetShizuku,
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
+                        ) {
+                            Text("Get Shizuku")
+                        }
+                        OutlinedButton(
+                            onClick = onRecheckShizuku,
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
+                        ) {
+                            Text("Recheck")
+                        }
+                    }
+                }
+                is ShizukuConnectionState.Error -> {
+                    Spacer(Modifier.height(12.dp))
+                    OutlinedButton(
+                        onClick = onRecheckShizuku,
+                        shape = RoundedCornerShape(10.dp),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
+                    ) {
+                        Text("Retry")
+                    }
+                }
+                ShizukuConnectionState.Binding,
+                is ShizukuConnectionState.Connected -> Unit
             }
         }
     }
@@ -453,7 +515,7 @@ private fun ModelInspectionCard(
                         )
                         Spacer(Modifier.width(3.dp))
                         Text(
-                            text = if (fastCopyAvailable) "Fast Copy" else "Sync Stream",
+                            text = if (fastCopyAvailable) "Fast Copy" else "Stream",
                             style = MaterialTheme.typography.labelSmall,
                             color = if (fastCopyAvailable) {
                                 MaterialTheme.colorScheme.onSecondaryContainer
@@ -465,7 +527,6 @@ private fun ModelInspectionCard(
                 }
             }
 
-            // Config metadata chips
             model.configInfo?.let { info ->
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -479,7 +540,6 @@ private fun ModelInspectionCard(
                 }
             }
 
-            // Validation issues
             model.issues.forEach { issue ->
                 val (bg, fg, icon) = when (issue.severity) {
                     ValidationSeverity.ERROR -> Triple(
@@ -549,7 +609,6 @@ private fun ModelInspectionCard(
 
             HorizontalDivider()
 
-            // Optional Runtime Tuning Accordion
             if (model.configInfo != null) {
                 Row(
                     modifier = Modifier
@@ -642,7 +701,6 @@ private fun ModelInspectionCard(
                 }
             }
 
-            // Expandable file list
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -722,7 +780,7 @@ private fun TransferProgressCard(
                     }
                 }
                 Text(
-                    text = if (progress.mode == TransferMode.FAST_LOCAL_COPY) "Fast" else "Sync",
+                    text = if (progress.mode == TransferMode.FAST_LOCAL_COPY) "Fast" else "Stream",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.primary
                 )

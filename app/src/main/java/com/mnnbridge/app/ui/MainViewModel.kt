@@ -7,20 +7,21 @@ import androidx.documentfile.provider.DocumentFile
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.mnnbridge.app.MnnBridgeApp
-import com.mnnbridge.app.adb.AdbConnectionState
-import com.mnnbridge.app.adb.DeviceInfo
-import com.mnnbridge.app.adb.DiscoveredAdbPorts
-import com.mnnbridge.app.adb.HubModel
-import com.mnnbridge.app.adb.InstallResult
-import com.mnnbridge.app.adb.LogEntry
-import com.mnnbridge.app.adb.LogLevel
-import com.mnnbridge.app.adb.MnnHubRepository
-import com.mnnbridge.app.adb.TransferProgress
 import com.mnnbridge.app.model.MnnConfigOverride
 import com.mnnbridge.app.model.MnnModelValidator
 import com.mnnbridge.app.model.ModelFileEntry
 import com.mnnbridge.app.model.ModelInspectionResult
 import com.mnnbridge.app.model.SafPathResolver
+import com.mnnbridge.app.model.ValidationIssue
+import com.mnnbridge.app.model.ValidationSeverity
+import com.mnnbridge.app.shizuku.DeviceInfo
+import com.mnnbridge.app.shizuku.HubModel
+import com.mnnbridge.app.shizuku.InstallResult
+import com.mnnbridge.app.shizuku.LogEntry
+import com.mnnbridge.app.shizuku.LogLevel
+import com.mnnbridge.app.shizuku.MnnHubRepository
+import com.mnnbridge.app.shizuku.ShizukuConnectionState
+import com.mnnbridge.app.shizuku.TransferProgress
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -37,14 +38,12 @@ import java.nio.charset.StandardCharsets
 enum class BridgeTab(val label: String) {
     ADD_MODEL("Add Model"),
     MODEL_HUB("Model Hub"),
-    WIRELESS_ADB("Wireless ADB")
+    SHIZUKU("Shizuku")
 }
 
 data class BridgeUiState(
     val selectedTab: BridgeTab = BridgeTab.ADD_MODEL,
-    val connectionState: AdbConnectionState = AdbConnectionState.Disconnected,
-    val discoveredPorts: DiscoveredAdbPorts = DiscoveredAdbPorts(),
-    val keyFingerprint: String = "",
+    val shizukuState: ShizukuConnectionState = ShizukuConnectionState.NotRunning,
     val logs: List<LogEntry> = emptyList(),
     val deviceInfo: DeviceInfo = DeviceInfo(),
     val hubModels: List<HubModel> = emptyList(),
@@ -59,10 +58,7 @@ data class BridgeUiState(
     val useMmapOverride: Boolean? = null,
     val transferProgress: TransferProgress? = null,
     val lastInstallResult: InstallResult? = null,
-    val isTransferring: Boolean = false,
-    val manualHost: String = "127.0.0.1",
-    val manualConnectPort: String = "",
-    val isPairingServiceRunning: Boolean = false
+    val isTransferring: Boolean = false
 )
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
@@ -70,12 +66,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val coordinator = (application as MnnBridgeApp).sessionCoordinator
     private val repository = coordinator.hubRepository
 
-    private val _uiState = MutableStateFlow(
-        BridgeUiState(
-            manualHost = coordinator.savedHost,
-            manualConnectPort = coordinator.savedConnectPort.takeIf { it > 0 }?.toString().orEmpty()
-        )
-    )
+    private val _uiState = MutableStateFlow(BridgeUiState())
     val uiState: StateFlow<BridgeUiState> = _uiState.asStateFlow()
 
     private val _snackbarMessages = MutableSharedFlow<String>(extraBufferCapacity = 8)
@@ -85,22 +76,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     init {
         viewModelScope.launch {
-            coordinator.connectionState.collect { state ->
-                _uiState.update { it.copy(connectionState = state) }
-                if (state is AdbConnectionState.Connected) {
-                    refreshHub()
-                }
-            }
-        }
-        viewModelScope.launch {
-            coordinator.discoveryController.ports.collect { ports ->
-                _uiState.update { current ->
-                    val autoPort = if (current.manualConnectPort.isBlank() && ports.connectPort != null) {
-                        ports.connectPort.toString()
+            coordinator.state.collect { state ->
+                _uiState.update {
+                    if (state is ShizukuConnectionState.Connected) {
+                        it.copy(shizukuState = state)
                     } else {
-                        current.manualConnectPort
+                        it.copy(shizukuState = state, hubModels = emptyList())
                     }
-                    current.copy(discoveredPorts = ports, manualConnectPort = autoPort)
+                }
+                if (state is ShizukuConnectionState.Connected) {
+                    refreshHub()
                 }
             }
         }
@@ -109,33 +94,30 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 _uiState.update { it.copy(logs = logs) }
             }
         }
-        viewModelScope.launch {
-            coordinator.keyFingerprint.collect { fp ->
-                _uiState.update { it.copy(keyFingerprint = fp) }
-            }
-        }
-        viewModelScope.launch {
-            com.mnnbridge.app.service.WirelessPairingService.isRunning.collect { running ->
-                _uiState.update { it.copy(isPairingServiceRunning = running) }
-            }
-        }
-        coordinator.discoveryController.start()
-    }
-
-    fun showMessage(message: String) {
-        emitSnackbar(message)
-    }
-
-    override fun onCleared() {
-        super.onCleared()
-        coordinator.discoveryController.stop()
+        coordinator.refreshStatus()
     }
 
     fun selectTab(tab: BridgeTab) {
         _uiState.update { it.copy(selectedTab = tab) }
-        if (tab == BridgeTab.MODEL_HUB && _uiState.value.connectionState is AdbConnectionState.Connected) {
+        if (tab == BridgeTab.MODEL_HUB && _uiState.value.shizukuState is ShizukuConnectionState.Connected) {
             refreshHub()
         }
+    }
+
+    fun refreshShizukuStatus() {
+        coordinator.refreshStatus()
+    }
+
+    fun requestShizukuPermission() {
+        coordinator.requestPermission()
+    }
+
+    fun reconnectShizuku() {
+        coordinator.reconnect()
+    }
+
+    fun clearLogs() {
+        coordinator.clearLogs()
     }
 
     fun updateTargetDirName(value: String) {
@@ -173,14 +155,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun updateManualHost(host: String) {
-        _uiState.update { it.copy(manualHost = host) }
-    }
-
-    fun updateManualConnectPort(port: String) {
-        _uiState.update { it.copy(manualConnectPort = port.filter { ch -> ch.isDigit() }) }
-    }
-
     fun inspectSelectedFolder(treeUri: Uri) {
         val context = getApplication<Application>()
         runCatching {
@@ -209,8 +183,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         configRawJson = null,
                         configInfo = null,
                         issues = listOf(
-                            com.mnnbridge.app.model.ValidationIssue(
-                                com.mnnbridge.app.model.ValidationSeverity.ERROR,
+                            ValidationIssue(
+                                ValidationSeverity.ERROR,
                                 "Unable to open the selected folder URI."
                             )
                         ),
@@ -289,9 +263,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             emitSnackbar("Fix validation errors before adding this model.")
             return
         }
-        if (state.connectionState !is AdbConnectionState.Connected) {
-            emitSnackbar("Connect Wireless ADB first.")
-            _uiState.update { it.copy(selectedTab = BridgeTab.WIRELESS_ADB) }
+        if (state.shizukuState !is ShizukuConnectionState.Connected) {
+            emitSnackbar("Connect Shizuku first.")
+            _uiState.update { it.copy(selectedTab = BridgeTab.SHIZUKU) }
             return
         }
         if (state.isTransferring) return
@@ -365,7 +339,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun refreshHub() {
-        if (_uiState.value.connectionState !is AdbConnectionState.Connected) return
+        if (_uiState.value.shizukuState !is ShizukuConnectionState.Connected) return
         viewModelScope.launch {
             _uiState.update { it.copy(isRefreshingHub = true) }
             runCatching { repository.inspectDeviceAndHub() }
@@ -430,64 +404,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     emitSnackbar("Could not launch MNN Chat. Open it manually after installing.")
                 }
         }
-    }
-
-    fun autoConnect() {
-        viewModelScope.launch {
-            val res = coordinator.autoConnect()
-            if (res.isFailure) {
-                emitSnackbar(res.exceptionOrNull()?.message ?: "Auto-connect failed.")
-            } else {
-                emitSnackbar("Connected to Wireless ADB.")
-            }
-        }
-    }
-
-    fun manualPair(host: String, portText: String, code: String) {
-        val port = portText.toIntOrNull() ?: -1
-        viewModelScope.launch {
-            val pairRes = coordinator.pair(host, port, code)
-            if (pairRes.isFailure) {
-                emitSnackbar(pairRes.exceptionOrNull()?.message ?: "Pairing failed.")
-            } else {
-                emitSnackbar("Paired! Tap Auto-Connect or enter your connect port.")
-            }
-        }
-    }
-
-    fun manualConnect(host: String, portText: String) {
-        val port = portText.toIntOrNull() ?: -1
-        viewModelScope.launch {
-            val res = coordinator.connect(host, port)
-            if (res.isFailure) {
-                emitSnackbar(res.exceptionOrNull()?.message ?: "Connection failed.")
-            } else {
-                emitSnackbar("Connected to Wireless ADB.")
-            }
-        }
-    }
-
-    fun disconnect() {
-        viewModelScope.launch {
-            coordinator.disconnect()
-            _uiState.update { it.copy(hubModels = emptyList()) }
-        }
-    }
-
-    fun resetKeyIdentity() {
-        viewModelScope.launch {
-            coordinator.resetIdentity()
-            emitSnackbar("ADB key identity reset. Pair Wireless Debugging again.")
-        }
-    }
-
-    fun clearLogs() {
-        coordinator.clearLogs()
-    }
-
-    fun restartMdnsScan() {
-        coordinator.discoveryController.restart()
-        coordinator.log(LogLevel.INFO, "Restarted mDNS scan for Wireless Debugging services.")
     }
 
     private fun emitSnackbar(message: String) {

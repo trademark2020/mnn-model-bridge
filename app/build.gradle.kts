@@ -13,8 +13,8 @@ android {
         applicationId = "com.mnnbridge.app"
         minSdk = 30
         targetSdk = 35
-        versionCode = 2
-        versionName = "1.0.1"
+        versionCode = 3
+        versionName = "2.0.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
@@ -42,6 +42,7 @@ android {
     buildFeatures {
         compose = true
         buildConfig = true
+        aidl = true
     }
 
     testOptions {
@@ -53,30 +54,15 @@ android {
             excludes += setOf(
                 "META-INF/LICENSE*",
                 "META-INF/NOTICE*",
-                "META-INF/versions/9/OSGI-INF/MANIFEST.MF",
-                "META-INF/BCKEY.DSA",
-                "META-INF/BCKEY.SF",
-                "org/bouncycastle/pqc/**",
-                "org/bouncycastle/x509/**",
-                "org/bouncycastle/pkix/**"
+                "META-INF/versions/9/OSGI-INF/MANIFEST.MF"
             )
-        }
-    }
-
-    splits {
-        abi {
-            isEnable = true
-            reset()
-            include("arm64-v8a", "armeabi-v7a")
-            isUniversalApk = true
         }
     }
 }
 
 dependencies {
-    implementation("com.github.MuntashirAkon:libadb-android:3.1.1")
-    implementation("org.conscrypt:conscrypt-android:2.5.3")
-    implementation("org.bouncycastle:bcpkix-jdk15to18:1.81")
+    implementation("dev.rikka.shizuku:api:13.1.5")
+    implementation("dev.rikka.shizuku:provider:13.1.5")
 
     implementation("androidx.core:core-ktx:1.15.0")
     implementation("androidx.activity:activity-compose:1.9.3")

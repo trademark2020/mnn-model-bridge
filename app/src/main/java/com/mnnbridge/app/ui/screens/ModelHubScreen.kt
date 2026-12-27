@@ -19,10 +19,10 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.LockOpen
-import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Storage
@@ -50,9 +50,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import com.mnnbridge.app.adb.AdbConnectionState
-import com.mnnbridge.app.adb.HubModel
-import com.mnnbridge.app.adb.MnnHubRepository
+import com.mnnbridge.app.shizuku.HubModel
+import com.mnnbridge.app.shizuku.MnnHubRepository
+import com.mnnbridge.app.shizuku.ShizukuConnectionState
 import com.mnnbridge.app.ui.BridgeUiState
 import com.mnnbridge.app.ui.theme.BridgeStatusColors
 
@@ -63,12 +63,12 @@ fun ModelHubScreen(
     onFixPermissions: (String) -> Unit,
     onDeleteModel: (String) -> Unit,
     onLaunchMnnChat: () -> Unit,
-    onOpenWirelessSetup: () -> Unit
+    onOpenShizukuTab: () -> Unit
 ) {
     var configPreviewModel by remember { mutableStateOf<HubModel?>(null) }
     var deleteConfirmModel by remember { mutableStateOf<HubModel?>(null) }
 
-    val connected = state.connectionState is AdbConnectionState.Connected
+    val connected = state.shizukuState is ShizukuConnectionState.Connected
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -94,21 +94,19 @@ fun ModelHubScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    OutlinedButton(
-                        onClick = onRefresh,
-                        enabled = connected && !state.isRefreshingHub,
-                        shape = RoundedCornerShape(10.dp),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
-                    ) {
-                        if (state.isRefreshingHub) {
-                            CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(16.dp))
-                        } else {
-                            Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
-                        }
-                        Spacer(Modifier.width(4.dp))
-                        Text("Refresh")
+                OutlinedButton(
+                    onClick = onRefresh,
+                    enabled = connected && !state.isRefreshingHub,
+                    shape = RoundedCornerShape(10.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+                ) {
+                    if (state.isRefreshingHub) {
+                        CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(16.dp))
+                    } else {
+                        Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
                     }
+                    Spacer(Modifier.width(4.dp))
+                    Text("Refresh")
                 }
             }
         }
@@ -131,32 +129,30 @@ fun ModelHubScreen(
                             modifier = Modifier.size(30.dp)
                         )
                         Text(
-                            text = "Connect Wireless ADB to inspect models",
+                            text = "Connect Shizuku to inspect models",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.SemiBold
                         )
                         Text(
-                            text = "MNN Chat loads local models from /data/local/tmp/mnn_models/. Once connected, you can verify permissions, view config.json, or delete installed models here.",
+                            text = "MNN Chat loads local models from /data/local/tmp/mnn_models/. Once Shizuku is connected, you can verify permissions, inspect config.json, or delete installed models here.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                        Button(onClick = onOpenWirelessSetup, shape = RoundedCornerShape(10.dp)) {
-                            Text("Set up Wireless ADB")
+                        Button(onClick = onOpenShizukuTab, shape = RoundedCornerShape(10.dp)) {
+                            Text("Set up Shizuku")
                         }
                     }
                 }
             }
         } else {
             item {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(
-                        onClick = onLaunchMnnChat,
-                        shape = RoundedCornerShape(10.dp)
-                    ) {
-                        Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Restart & Open MNN Chat")
-                    }
+                Button(
+                    onClick = onLaunchMnnChat,
+                    shape = RoundedCornerShape(10.dp)
+                ) {
+                    Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Restart & Open MNN Chat")
                 }
             }
 

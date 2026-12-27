@@ -1,4 +1,4 @@
-package com.mnnbridge.app.adb
+package com.mnnbridge.app.shizuku
 
 import android.content.Context
 import com.mnnbridge.app.model.MnnConfigInfo
@@ -36,7 +36,7 @@ data class HubSnapshot(
 
 enum class TransferMode(val label: String) {
     FAST_LOCAL_COPY("Fast Local Copy"),
-    ADB_SYNC_STREAM("ADB Sync Stream")
+    SHIZUKU_FD_STREAM("Shizuku Stream")
 }
 
 data class TransferProgress(
@@ -47,7 +47,7 @@ data class TransferProgress(
     val transferredBytes: Long = 0L,
     val totalBytes: Long = 0L,
     val speedBytesPerSec: Long = 0L,
-    val mode: TransferMode = TransferMode.ADB_SYNC_STREAM
+    val mode: TransferMode = TransferMode.SHIZUKU_FD_STREAM
 ) {
     val fraction: Float
         get() = if (totalBytes > 0L) {
@@ -67,9 +67,13 @@ data class InstallResult(
 )
 
 class MnnHubRepository(
-    private val shellExecutor: AdbShellExecutor,
-    private val syncClient: AdbSyncClient
+    private val coordinator: ShizukuSessionCoordinator
 ) {
+
+    private fun exec(command: String): ShellResult {
+        val raw = coordinator.getServiceOrThrow().execShell(command)
+        return ShellUtils.parseExecResult(raw)
+    }
 
     suspend fun inspectDeviceAndHub(): HubSnapshot = withContext(Dispatchers.IO) {
         val deviceInfo = queryDeviceInfo()
@@ -87,7 +91,7 @@ class MnnHubRepository(
             append(MNN_CHAT_PACKAGES.joinToString(" "))
             append("; do pm list packages \"\$p\" 2>/dev/null | grep -qx \"package:\$p\" && echo MNN_PKG=\$p && break; done")
         }
-        val result = shellExecutor.exec(script)
+        val result = exec(script)
         var model = "Android Device"
         var androidVer = "?"
         var abi = "?"
@@ -118,8 +122,8 @@ class MnnHubRepository(
     }
 
     suspend fun listHubModels(): List<HubModel> = withContext(Dispatchers.IO) {
-        val rootQ = AdbShellExecutor.shellQuote(MNN_MODELS_ROOT)
-        val probe = shellExecutor.exec(
+        val rootQ = ShellUtils.shellQuote(MNN_MODELS_ROOT)
+        val probe = exec(
             "if [ -d $rootQ ]; then for d in $rootQ/*/; do [ -d \"\$d\" ] || continue; " +
                 "name=$(basename \"\$d\"); " +
                 "size_kb=$(du -sk \"\$d\" 2>/dev/null | awk '{print \$1}'); " +
@@ -148,7 +152,7 @@ class MnnHubRepository(
             val fullPath = "$MNN_MODELS_ROOT/$dirName"
 
             val configRaw = if (cfgReadable) {
-                val cfgRes = shellExecutor.exec("cat ${AdbShellExecutor.shellQuote("$fullPath/config.json")}")
+                val cfgRes = exec("cat ${ShellUtils.shellQuote("$fullPath/config.json")}")
                 if (cfgRes.isSuccess && cfgRes.output.isNotBlank()) cfgRes.output else null
             } else {
                 null
@@ -180,11 +184,12 @@ class MnnHubRepository(
         configOverride: MnnConfigOverride?,
         onProgress: (TransferProgress) -> Unit
     ): InstallResult = withContext(Dispatchers.IO) {
+        val service = coordinator.getServiceOrThrow()
         val startTimeMs = System.currentTimeMillis()
-        val safeDirName = AdbShellExecutor.sanitizeModelDirName(rawTargetDirName)
+        val safeDirName = ShellUtils.sanitizeModelDirName(rawTargetDirName)
         val remoteDir = "$MNN_MODELS_ROOT/$safeDirName"
-        val rootQ = AdbShellExecutor.shellQuote(MNN_MODELS_ROOT)
-        val remoteDirQ = AdbShellExecutor.shellQuote(remoteDir)
+        val rootQ = ShellUtils.shellQuote(MNN_MODELS_ROOT)
+        val remoteDirQ = ShellUtils.shellQuote(remoteDir)
 
         onProgress(
             TransferProgress(
@@ -194,12 +199,11 @@ class MnnHubRepository(
             )
         )
 
-        val prepRoot = shellExecutor.exec("mkdir -p $rootQ && chmod 755 $rootQ")
+        val prepRoot = exec("mkdir -p $rootQ && chmod 755 $rootQ")
         if (!prepRoot.isSuccess) {
             throw IOException("Failed to create $MNN_MODELS_ROOT: ${prepRoot.output}")
         }
 
-        // Free space guard
         val deviceInfo = queryDeviceInfo()
         val requiredBytes = selection.totalBytes + FREE_SPACE_SAFETY_MARGIN_BYTES
         if (deviceInfo.freeBytesTmp >= 0L && deviceInfo.freeBytesTmp < requiredBytes) {
@@ -209,8 +213,7 @@ class MnnHubRepository(
             )
         }
 
-        // Overwrite check
-        val existsRes = shellExecutor.exec("[ -d $remoteDirQ ] && echo EXISTS || echo ABSENT")
+        val existsRes = exec("[ -d $remoteDirQ ] && echo EXISTS || echo ABSENT")
         if (existsRes.output.contains("EXISTS")) {
             if (!overwrite) {
                 throw IOException(
@@ -218,29 +221,25 @@ class MnnHubRepository(
                         "Enable Overwrite or pick a different target name."
                 )
             }
-            val rmRes = shellExecutor.exec("rm -rf $remoteDirQ")
+            val rmRes = exec("rm -rf $remoteDirQ")
             if (!rmRes.isSuccess) {
                 throw IOException("Failed to remove existing folder \"$safeDirName\": ${rmRes.output}")
             }
         }
 
-        val mkdirRes = shellExecutor.exec("mkdir -p $remoteDirQ")
+        val mkdirRes = exec("mkdir -p $remoteDirQ")
         if (!mkdirRes.isSuccess) {
             throw IOException("Failed to create target directory: ${mkdirRes.output}")
         }
 
-        // Determine if fast direct on-device shell copy is usable
         val sourceRoot = selection.effectiveFilesystemPath
         val canFastCopy = if (sourceRoot != null) {
-            val check = shellExecutor.exec(
-                "test -r ${AdbShellExecutor.shellQuote("$sourceRoot/config.json")}"
-            )
-            check.isSuccess
+            exec("test -r ${ShellUtils.shellQuote("$sourceRoot/config.json")}").isSuccess
         } else {
             false
         }
 
-        val mode = if (canFastCopy) TransferMode.FAST_LOCAL_COPY else TransferMode.ADB_SYNC_STREAM
+        val mode = if (canFastCopy) TransferMode.FAST_LOCAL_COPY else TransferMode.SHIZUKU_FD_STREAM
         val createdDirs = mutableSetOf(remoteDir)
         var cumulativeBytes = 0L
         val totalBytes = selection.totalBytes.coerceAtLeast(1L)
@@ -252,16 +251,35 @@ class MnnHubRepository(
             if (parentRel.isNotEmpty()) {
                 val parentRemote = "$remoteDir/$parentRel"
                 if (createdDirs.add(parentRemote)) {
-                    val mkSub = shellExecutor.exec("mkdir -p ${AdbShellExecutor.shellQuote(parentRemote)}")
+                    val mkSub = exec("mkdir -p ${ShellUtils.shellQuote(parentRemote)}")
                     if (!mkSub.isSuccess) {
                         throw IOException("Failed to create subfolder $parentRel: ${mkSub.output}")
                     }
                 }
             }
 
+            val fileBase = cumulativeBytes
+            val progressCallback = object : ITransferCallback.Stub() {
+                override fun onBytesWritten(bytesWritten: Long) {
+                    val nowTotal = fileBase + bytesWritten
+                    onProgress(
+                        TransferProgress(
+                            stage = if (canFastCopy) "Copying locally via Shizuku…" else "Streaming via Shizuku…",
+                            currentFile = relClean,
+                            fileIndex = index + 1,
+                            fileCount = selection.files.size,
+                            transferredBytes = nowTotal,
+                            totalBytes = totalBytes,
+                            speedBytesPerSec = computeSpeed(nowTotal, startTimeMs),
+                            mode = mode
+                        )
+                    )
+                }
+            }
+
             onProgress(
                 TransferProgress(
-                    stage = if (canFastCopy) "Copying locally over ADB shell…" else "Streaming over ADB Sync…",
+                    stage = if (canFastCopy) "Copying locally via Shizuku…" else "Streaming via Shizuku…",
                     currentFile = relClean,
                     fileIndex = index + 1,
                     fileCount = selection.files.size,
@@ -272,46 +290,23 @@ class MnnHubRepository(
                 )
             )
 
-            if (canFastCopy && sourceRoot != null) {
-                val srcFile = "$sourceRoot/$relClean"
-                val cpRes = shellExecutor.exec(
-                    "cp -f ${AdbShellExecutor.shellQuote(srcFile)} ${AdbShellExecutor.shellQuote(remoteFile)}"
-                )
-                if (!cpRes.isSuccess) {
-                    throw IOException("Failed copying $relClean: ${cpRes.output}")
-                }
-                cumulativeBytes += file.sizeBytes.coerceAtLeast(0L)
+            val errorMsg = if (canFastCopy && sourceRoot != null) {
+                service.copyLocalFile("$sourceRoot/$relClean", remoteFile, progressCallback)
             } else {
                 val uri = file.uri ?: throw IOException("Missing SAF URI for file $relClean")
-                val input = context.contentResolver.openInputStream(uri)
-                    ?: throw IOException("Could not open input stream for $relClean")
-                input.use { stream ->
-                    var fileBase = cumulativeBytes
-                    syncClient.pushStream(
-                        input = stream,
-                        remotePath = remoteFile,
-                        onBytesSent = { sentInFile ->
-                            val nowTotal = fileBase + sentInFile
-                            onProgress(
-                                TransferProgress(
-                                    stage = "Streaming over ADB Sync…",
-                                    currentFile = relClean,
-                                    fileIndex = index + 1,
-                                    fileCount = selection.files.size,
-                                    transferredBytes = nowTotal,
-                                    totalBytes = totalBytes,
-                                    speedBytesPerSec = computeSpeed(nowTotal, startTimeMs),
-                                    mode = mode
-                                )
-                            )
-                        }
-                    )
+                val pfd = context.contentResolver.openFileDescriptor(uri, "r")
+                    ?: throw IOException("Could not open file descriptor for $relClean")
+                pfd.use { descriptor ->
+                    service.writeFromFd(remoteFile, descriptor, progressCallback)
                 }
-                cumulativeBytes += file.sizeBytes.coerceAtLeast(0L)
             }
+
+            if (errorMsg != null) {
+                throw IOException("Failed transferring $relClean: $errorMsg")
+            }
+            cumulativeBytes += file.sizeBytes.coerceAtLeast(0L)
         }
 
-        // Write tuned config.json overrides cleanly over ADB Sync bytes
         if (configOverride != null && configOverride.hasChanges() && selection.configRawJson != null) {
             onProgress(
                 TransferProgress(
@@ -326,13 +321,15 @@ class MnnHubRepository(
                 )
             )
             val tunedJson = MnnModelValidator.applyConfigOverrides(selection.configRawJson, configOverride)
-            syncClient.pushBytes(
-                bytes = tunedJson.toByteArray(StandardCharsets.UTF_8),
-                remotePath = "$remoteDir/config.json"
+            val writeErr = service.writeBytes(
+                "$remoteDir/config.json",
+                tunedJson.toByteArray(StandardCharsets.UTF_8)
             )
+            if (writeErr != null) {
+                throw IOException("Failed writing tuned config.json: $writeErr")
+            }
         }
 
-        // Critical permission hardening: prevents MNN Chat AccessDeniedException (Issue #3556)
         onProgress(
             TransferProgress(
                 stage = "Hardening permissions for MNN Chat…",
@@ -343,12 +340,12 @@ class MnnHubRepository(
                 mode = mode
             )
         )
-        val chmodRes = shellExecutor.exec("chmod 755 $rootQ && chmod -R a+rX $remoteDirQ")
+        val chmodRes = exec("chmod 755 $rootQ && chmod -R a+rX $remoteDirQ")
         if (!chmodRes.isSuccess) {
             throw IOException("Failed to set readable permissions: ${chmodRes.output}")
         }
 
-        val verifyRes = shellExecutor.exec("test -r ${AdbShellExecutor.shellQuote("$remoteDir/config.json")}")
+        val verifyRes = exec("test -r ${ShellUtils.shellQuote("$remoteDir/config.json")}")
         if (!verifyRes.isSuccess) {
             throw IOException("Verification failed: config.json is not readable at $remoteDir/config.json")
         }
@@ -364,20 +361,20 @@ class MnnHubRepository(
     }
 
     suspend fun fixModelPermissions(dirName: String): Unit = withContext(Dispatchers.IO) {
-        val safeName = AdbShellExecutor.sanitizeModelDirName(dirName)
-        val rootQ = AdbShellExecutor.shellQuote(MNN_MODELS_ROOT)
-        val dirQ = AdbShellExecutor.shellQuote("$MNN_MODELS_ROOT/$safeName")
-        val res = shellExecutor.exec("chmod 755 $rootQ && chmod -R a+rX $dirQ")
+        val safeName = ShellUtils.sanitizeModelDirName(dirName)
+        val rootQ = ShellUtils.shellQuote(MNN_MODELS_ROOT)
+        val dirQ = ShellUtils.shellQuote("$MNN_MODELS_ROOT/$safeName")
+        val res = exec("chmod 755 $rootQ && chmod -R a+rX $dirQ")
         if (!res.isSuccess) {
             throw IOException("chmod failed for $safeName: ${res.output}")
         }
     }
 
     suspend fun deleteHubModel(dirName: String): Unit = withContext(Dispatchers.IO) {
-        val safeName = AdbShellExecutor.sanitizeModelDirName(dirName)
+        val safeName = ShellUtils.sanitizeModelDirName(dirName)
         require(safeName != MNN_MODELS_ROOT && !safeName.contains('/'))
         val target = "$MNN_MODELS_ROOT/$safeName"
-        val res = shellExecutor.exec("rm -rf ${AdbShellExecutor.shellQuote(target)}")
+        val res = exec("rm -rf ${ShellUtils.shellQuote(target)}")
         if (!res.isSuccess) {
             throw IOException("Failed to delete $safeName: ${res.output}")
         }
@@ -385,8 +382,8 @@ class MnnHubRepository(
 
     suspend fun restartAndLaunchMnnChat(packageName: String): Unit = withContext(Dispatchers.IO) {
         require(packageName in MNN_CHAT_PACKAGES) { "Unsupported package: $packageName" }
-        val pkgQ = AdbShellExecutor.shellQuote(packageName)
-        val res = shellExecutor.exec(
+        val pkgQ = ShellUtils.shellQuote(packageName)
+        val res = exec(
             "am force-stop $pkgQ && monkey -p $pkgQ -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1"
         )
         if (!res.isSuccess) {
@@ -400,13 +397,11 @@ class MnnHubRepository(
     }
 
     private fun isDirectoryWorldAccessible(perm: String): Boolean {
-        // Octal check (e.g. "755"): other digit needs r(4) + x(1) = 5
         val octal = perm.trim().takeIf { it.length in 3..4 && it.all { ch -> ch in '0'..'7' } }
         if (octal != null) {
             val otherDigit = octal.last().digitToInt()
             return (otherDigit and 5) == 5
         }
-        // Fallback symbolic mode (e.g. "drwxr-xr-x")
         if (perm.length >= 10) {
             return perm[7] == 'r' && perm[9] == 'x'
         }

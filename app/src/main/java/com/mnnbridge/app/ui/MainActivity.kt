@@ -1,23 +1,21 @@
 package com.mnnbridge.app.ui
 
-import android.Manifest
 import android.content.Intent
-import android.content.pm.PackageManager
-import android.os.Build
+import android.net.Uri
 import android.os.Bundle
-import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.viewModels
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AddCircleOutline
 import androidx.compose.material.icons.rounded.Dns
-import androidx.compose.material.icons.rounded.Wifi
+import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -35,17 +33,16 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
-import androidx.core.app.NotificationManagerCompat
-import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.lifecycle.viewmodel.compose.viewModel
-import com.mnnbridge.app.service.WirelessPairingService
+import com.mnnbridge.app.shizuku.ShizukuSessionCoordinator
 import com.mnnbridge.app.ui.screens.AddModelScreen
 import com.mnnbridge.app.ui.screens.ModelHubScreen
-import com.mnnbridge.app.ui.screens.WirelessAdbScreen
+import com.mnnbridge.app.ui.screens.ShizukuScreen
 import com.mnnbridge.app.ui.theme.MnnModelBridgeTheme
 
 class MainActivity : ComponentActivity() {
+
+    private val mainViewModel: MainViewModel by viewModels()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -53,81 +50,51 @@ class MainActivity : ComponentActivity() {
         setContent {
             MnnModelBridgeTheme {
                 MnnModelBridgeApp(
-                    onOpenDeveloperOptions = ::openDeveloperOptions,
-                    onStartPairingService = ::startPairingService,
-                    onStopPairingService = ::stopPairingService,
-                    onOpenNotificationSettings = ::openNotificationSettings
+                    vm = mainViewModel,
+                    onOpenShizuku = ::openShizukuApp,
+                    onDownloadShizuku = ::openShizukuDownload
                 )
             }
         }
     }
 
-    private fun openDeveloperOptions() {
-        val devIntent = Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS)
+    override fun onResume() {
+        super.onResume()
+        mainViewModel.refreshShizukuStatus()
+    }
+
+    private fun openShizukuApp() {
+        val launchIntent = packageManager.getLaunchIntentForPackage(ShizukuSessionCoordinator.SHIZUKU_PACKAGE)
+        if (launchIntent != null) {
+            launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            runCatching { startActivity(launchIntent) }
+        } else {
+            openShizukuDownload()
+        }
+    }
+
+    private fun openShizukuDownload() {
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(ShizukuSessionCoordinator.SHIZUKU_DOWNLOAD_URL))
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        val launched = runCatching { startActivity(devIntent) }.isSuccess
-        if (!launched) {
-            runCatching {
-                startActivity(Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-            }
-        }
-    }
-
-    private fun openNotificationSettings() {
-        val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
-            .putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        val launched = runCatching { startActivity(intent) }.isSuccess
-        if (!launched) {
-            openDeveloperOptions()
-        }
-    }
-
-    private fun startPairingService() {
-        val intent = Intent(this, WirelessPairingService::class.java).apply {
-            action = WirelessPairingService.ACTION_START
-        }
-        ContextCompat.startForegroundService(this, intent)
-    }
-
-    private fun stopPairingService() {
-        val intent = Intent(this, WirelessPairingService::class.java).apply {
-            action = WirelessPairingService.ACTION_STOP
-        }
-        startService(intent)
+        runCatching { startActivity(intent) }
     }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun MnnModelBridgeApp(
-    onOpenDeveloperOptions: () -> Unit,
-    onStartPairingService: () -> Unit,
-    onStopPairingService: () -> Unit,
-    onOpenNotificationSettings: () -> Unit,
-    vm: MainViewModel = viewModel()
+    vm: MainViewModel,
+    onOpenShizuku: () -> Unit,
+    onDownloadShizuku: () -> Unit
 ) {
     val state by vm.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
-    val context = androidx.compose.ui.platform.LocalContext.current
 
     val folderPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocumentTree()
     ) { uri ->
         if (uri != null) {
             vm.inspectSelectedFolder(uri)
-        }
-    }
-
-    val notificationPermissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission()
-    ) { granted ->
-        if (granted) {
-            onStartPairingService()
-            vm.showMessage("Pairing notification active. Pull down the shade while in Wireless Debugging.")
-        } else {
-            vm.showMessage("Enable notifications for MNN Model Bridge to enter your pairing code.")
-            onOpenNotificationSettings()
         }
     }
 
@@ -166,10 +133,10 @@ private fun MnnModelBridgeApp(
                     label = { Text(BridgeTab.MODEL_HUB.label) }
                 )
                 NavigationBarItem(
-                    selected = state.selectedTab == BridgeTab.WIRELESS_ADB,
-                    onClick = { vm.selectTab(BridgeTab.WIRELESS_ADB) },
-                    icon = { Icon(Icons.Rounded.Wifi, contentDescription = null) },
-                    label = { Text(BridgeTab.WIRELESS_ADB.label) }
+                    selected = state.selectedTab == BridgeTab.SHIZUKU,
+                    onClick = { vm.selectTab(BridgeTab.SHIZUKU) },
+                    icon = { Icon(Icons.Rounded.Security, contentDescription = null) },
+                    label = { Text(BridgeTab.SHIZUKU.label) }
                 )
             }
         },
@@ -193,8 +160,10 @@ private fun MnnModelBridgeApp(
                     onResetOverrides = vm::resetConfigOverrides,
                     onInstall = vm::installSelectedModel,
                     onCancelTransfer = vm::cancelTransfer,
-                    onAutoConnect = vm::autoConnect,
-                    onOpenWirelessSetup = { vm.selectTab(BridgeTab.WIRELESS_ADB) },
+                    onGrantShizuku = vm::requestShizukuPermission,
+                    onOpenShizuku = onOpenShizuku,
+                    onGetShizuku = onDownloadShizuku,
+                    onRecheckShizuku = vm::refreshShizukuStatus,
                     onLaunchMnnChat = vm::restartAndLaunchMnnChat,
                     onViewHub = { vm.selectTab(BridgeTab.MODEL_HUB) }
                 )
@@ -205,40 +174,16 @@ private fun MnnModelBridgeApp(
                     onFixPermissions = vm::fixPermissions,
                     onDeleteModel = vm::deleteHubModel,
                     onLaunchMnnChat = vm::restartAndLaunchMnnChat,
-                    onOpenWirelessSetup = { vm.selectTab(BridgeTab.WIRELESS_ADB) }
+                    onOpenShizukuTab = { vm.selectTab(BridgeTab.SHIZUKU) }
                 )
 
-                BridgeTab.WIRELESS_ADB -> WirelessAdbScreen(
+                BridgeTab.SHIZUKU -> ShizukuScreen(
                     state = state,
-                    onOpenDeveloperOptions = onOpenDeveloperOptions,
-                    onStartPairingNotification = {
-                        val runtimeDenied = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                            ContextCompat.checkSelfPermission(
-                                context,
-                                Manifest.permission.POST_NOTIFICATIONS
-                            ) != PackageManager.PERMISSION_GRANTED
-                        if (runtimeDenied) {
-                            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                        } else if (!NotificationManagerCompat.from(context).areNotificationsEnabled()) {
-                            vm.showMessage("Notifications are disabled. Enable them for MNN Model Bridge.")
-                            onOpenNotificationSettings()
-                        } else {
-                            onStartPairingService()
-                            vm.showMessage("Pairing notification active. Pull down the shade while in Wireless Debugging.")
-                        }
-                    },
-                    onStopPairingNotification = {
-                        onStopPairingService()
-                        vm.showMessage("Pairing notification stopped.")
-                    },
-                    onAutoConnect = vm::autoConnect,
-                    onManualHostChange = vm::updateManualHost,
-                    onManualConnectPortChange = vm::updateManualConnectPort,
-                    onManualPair = vm::manualPair,
-                    onManualConnect = vm::manualConnect,
-                    onDisconnect = vm::disconnect,
-                    onRestartScan = vm::restartMdnsScan,
-                    onResetKeyIdentity = vm::resetKeyIdentity,
+                    onGrantPermission = vm::requestShizukuPermission,
+                    onOpenShizuku = onOpenShizuku,
+                    onDownloadShizuku = onDownloadShizuku,
+                    onRecheck = vm::refreshShizukuStatus,
+                    onReconnect = vm::reconnectShizuku,
                     onClearLogs = vm::clearLogs
                 )
             }
